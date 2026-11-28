@@ -1,7 +1,7 @@
 # To-Do
 
 One item at a time, top to bottom unless we decide otherwise. New requests
-and bugs get the next free number: 93.
+and bugs get the next free number: 94.
 
 ---
 
@@ -9,7 +9,7 @@ and bugs get the next free number: 93.
 
 ### Next
 
-**91.**
+**92.**
 **Game names in Settings**
 Settings › Import and setup › Game names said renamed games are tagged the
 new way, but it only listed renames done in the library and had no way to
@@ -17,7 +17,7 @@ add one. Now "A → B" can be added there, for the clips there are and new
 ones (a Sonar app name like "Heroes of the Storm (Retail)" onto "Heroes of
 the Storm"). Built on the branch; John to try it.
 
-**92.**
+**93.**
 **Tag by file name one app at a time**
 Setup asks for the app that recorded most clips, then for another one for
 the clips left, one screen each, then shows the games to check. Settings
