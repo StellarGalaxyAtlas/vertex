@@ -14,11 +14,13 @@ from vertex.ui.widgets import IconButton, button, label
 
 
 class GameNames(QWidget):
-    """One row per name: the tag Vertex reads → the tag it writes, and ✕;
-    under them, a row to add one. `added` carries (from, to), `removed` the
-    name read, once its row is gone."""
+    """One row per name: the tag Vertex reads → the tag it writes, Change
+    and ✕; under them, a row to add one, or change the one picked. `added`
+    carries (from, to), `changed` (the from it had, from, to), `removed`
+    the name read, once its row is gone."""
 
     added = Signal(str, str)
+    changed = Signal(str, str, str)
     removed = Signal(str)
 
     def __init__(self, parent=None):
@@ -31,6 +33,7 @@ class GameNames(QWidget):
         layout.addLayout(self.rows)
         self._rows: list[QFrame] = []
         self._games: list[str] = []
+        self._editing = ""                  # the from of the name being changed
 
         adding = QHBoxLayout()
         adding.setContentsMargins(0, 6, 0, 0)
@@ -41,12 +44,15 @@ class GameNames(QWidget):
         self.new.setPlaceholderText("New tag, e.g. Heroes of the Storm")
         arrow = label("→", "Muted")
         self.add_button = button("Add", "primary", on_click=self._add)
+        self.cancel = button("Cancel", on_click=self._stop_editing)
+        self.cancel.hide()
         for field in (self.old, self.new):
             field.textChanged.connect(self._typed)
             field.returnPressed.connect(self._add)
         adding.addWidget(self.old, 1)
         adding.addWidget(arrow)
         adding.addWidget(self.new, 1)
+        adding.addWidget(self.cancel)
         adding.addWidget(self.add_button)
         layout.addLayout(adding)
         self._typed()
@@ -76,11 +82,30 @@ class GameNames(QWidget):
                     part.setStyleSheet("font-weight: 600;")
                 line.addWidget(part)
             line.addStretch(1)
+            line.addWidget(button("Change", "ghost",
+                                  on_click=lambda _c=False, o=old, n=new: self._edit(o, n)))
             remove = IconButton("close", f"Stop tagging {old} as {new}", 12, "TEXT_MUTED")
             remove.clicked.connect(lambda _c=False, name=old: self.removed.emit(name))
             line.addWidget(remove)
             self.rows.addWidget(row)
             self._rows.append(row)
+
+    def _edit(self, old: str, new: str) -> None:
+        """Put a name in the fields, to change it."""
+        self._editing = old
+        self.old.setText(old)
+        self.new.setText(new)
+        self.add_button.setText("Save")
+        self.cancel.show()
+        self.new.setFocus()
+        self.new.selectAll()
+
+    def _stop_editing(self) -> None:
+        self._editing = ""
+        self.old.clear()
+        self.new.clear()
+        self.add_button.setText("Add")
+        self.cancel.hide()
 
     def _typed(self, _text: str = "") -> None:
         old, new = clean_tag(self.old.text()), clean_tag(self.new.text())
@@ -90,6 +115,9 @@ class GameNames(QWidget):
         old, new = clean_tag(self.old.text()), clean_tag(self.new.text())
         if not old or not new or old == new:
             return
-        self.old.clear()
-        self.new.clear()
-        self.added.emit(old, new)
+        editing = self._editing
+        self._stop_editing()
+        if editing:
+            self.changed.emit(editing, old, new)
+        else:
+            self.added.emit(old, new)

@@ -2488,6 +2488,22 @@ def test_settings_tags_a_game_another_way_on_old_and_new_clips(qapp, window, lib
     names.add_button.click()
     assert context.config.game_names["Valorant (Riot)"] == "Valorant"
     assert settings.banner.text() == "New clips tagged Valorant (Riot) get Valorant."
+    # Changed: the clips it tagged follow the new tag, and so do new ones.
+    names._edit("Heroes of the Storm (Retail)", "Heroes of the Storm")
+    assert names.add_button.text() == "Save" and not names.cancel.isHidden()
+    names.new.setText("HotS")
+    names.add_button.click()
+    assert context.config.game_names == {"Heroes of the Storm (Retail)": "HotS",
+                                         "Valorant (Riot)": "Valorant"}
+    tags = context.library.tags()
+    assert tags["old.mp4"][0] == tags["mine.mp4"][0] == "HotS"
+    assert names.add_button.text() == "Add" and names.cancel.isHidden()
+    # The name read changed instead.
+    names._edit("Valorant (Riot)", "Valorant")
+    names.old.setText("VALORANT (Riot Games)")
+    names.add_button.click()
+    assert context.config.game_names == {"Heroes of the Storm (Retail)": "HotS",
+                                         "VALORANT (Riot Games)": "Valorant"}
 
 
 def test_a_saved_clip_gets_each_tracks_recording_volume(qapp, window, library_dir,

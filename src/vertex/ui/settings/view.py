@@ -459,6 +459,7 @@ class SettingsView(QWidget):
                                         "ones. Renaming a game in the library adds it here too.")
         self.game_names = GameNames()
         self.game_names.added.connect(self._add_game_name)
+        self.game_names.changed.connect(self._change_game_name)
         self.game_names.removed.connect(self._forget_game_name)
         renames.add(self.game_names)
         self.pages["import"] = scroll_page((copy_section, setup), (names, renames))
@@ -545,6 +546,31 @@ class SettingsView(QWidget):
         self.banner.show_message(f"Retagged {fmt.plural(changed, 'clip')} as {new}, and new "
                                  f"ones will be too." if changed else
                                  f"New clips tagged {old} get {new}.", "ok")
+        self._reread()
+
+    def _change_game_name(self, was: str, old: str, new: str) -> None:
+        """Change the name that tagged `was` as something else: the clips it
+        tagged, and any other name leading there, follow the new tag."""
+        names = dict(self.context.config.game_names)
+        before = names.pop(was, "")
+        library = self.context.library
+        games = library.known_games() if library is not None else []
+        new = next((game for game in games if naming.game_key(game) == naming.game_key(new)),
+                   new)
+        changed = 0
+        if before and naming.game_key(before) != naming.game_key(new):
+            if library is not None:
+                changed = library.rename_game(before, new)
+            names = {name: (new if naming.game_key(to) == naming.game_key(before) else to)
+                     for name, to in names.items()}
+        self.context.set_game_names(names)
+        changed += self.context.rename_game(old, new)
+        self.game_names.set_names(self.context.config.game_names)
+        self._show_games()
+        if changed:
+            self.imported.emit()
+        self.banner.show_message(f"Saved. Retagged {fmt.plural(changed, 'clip')} as {new}."
+                                 if changed else "Saved.", "ok")
         self._reread()
 
     def _show_games(self) -> None:
