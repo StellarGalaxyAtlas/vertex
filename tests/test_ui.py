@@ -2041,6 +2041,43 @@ def test_editor_holds_playback_while_scrubbing_and_mixes_live(qapp, window):
     window.navigate("library")
 
 
+@pytest.mark.skipif(not ctypes.util.find_library("mpv"), reason="libmpv not installed")
+def test_editor_mix_keeps_its_gains_through_seeks(qapp, window, monkeypatch):
+    """mpv builds the mix filter again on every seek, from the text it was
+    given: a mute or a volume set while playing must still hold after one."""
+    if not _has_gl_display():
+        pytest.skip("the editor needs an OpenGL display (run under xvfb-run)")
+    from vertex.media import mixing
+
+    # Listen to what the mix lets through: a meter after it, rebuilt with it.
+    mix_filter = mixing.mpv_mix_filter
+    monkeypatch.setattr(mixing, "mpv_mix_filter", lambda tracks: mix_filter(tracks) + (
+        ",@meter:lavfi=[astats=metadata=1:reset=1]"))
+    window.open_clip(next(c for c in window.state.visible if c.name.startswith("Apex")))
+    editor = window.editor
+    player = editor.player_widget.player
+    player["ao"] = "null"
+    player.command("ao-reload")
+    assert wait_until(qapp, lambda: editor.position > 0.2, timeout=15)
+
+    def level():                      # the loudest track is the game, at -21 dB
+        wait_until(qapp, lambda: False, timeout=0.8)
+        meter = player._get_property("af-metadata/meter") or {}
+        return float(meter.get("lavfi.astats.Overall.RMS_level", "nan"))
+
+    assert level() > -40
+    editor.rows[0].toggle_mute()            # Game and Chat; the Mic track is silent
+    editor.rows[1].toggle_mute()
+    assert level() < -90
+    editor.seek(0.5)
+    assert level() < -90                    # was back to the gains it opened with
+    player.pause = True
+    editor.rows[0].toggle_mute()            # unmuted while paused: heard at once
+    player.pause = False
+    assert level() > -40
+    window.navigate("library")
+
+
 def test_editor_controls_grow_with_the_window(qapp):
     from vertex.ui.editor.timeline import LANE_H, Timeline
     from vertex.ui.editor.view import SCALE_MAX, editor_scale

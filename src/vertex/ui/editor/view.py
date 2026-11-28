@@ -84,6 +84,7 @@ class EditorView(QWidget):
         self._waves_started = False
         self._waves_pool = None
         self._trim_job = None
+        self._mix_written = None         # the mix filter mpv was given last
         self._restore()
 
         self._save_timer = QTimer(self, singleShot=True, interval=SAVE_DELAY_MS)
@@ -396,7 +397,7 @@ class EditorView(QWidget):
         self._update_time()
 
     def _apply_mix(self) -> None:
-        """Set up the mix before playback starts. Only gains change after."""
+        """Set up the mix before playback starts."""
         if self.player_widget is None or self.player_widget.player is None:
             return
         graph = mixing.mpv_graph(self.tracks)
@@ -404,24 +405,47 @@ class EditorView(QWidget):
             return
         try:
             self.player_widget.player["lavfi-complex"] = graph
-            self.player_widget.player["af"] = mixing.mpv_mix_filter(self.tracks)
+            self._write_mix(self.player_widget.player)
         except Exception:            # playback goes on without the mix
             pass
 
+    def _write_mix(self, player) -> None:
+        """Give mpv the mix filter at the mixer's gains, unless it has it.
+
+        mpv builds the filter again from this text on every seek, so the
+        text must hold the gains that are set; commands sent to the running
+        filter go with it.
+        """
+        mix = mixing.mpv_mix_filter(self.tracks)
+        if mix != self._mix_written:
+            player["af"] = mix
+            self._mix_written = mix
+
     def _apply_gains(self) -> None:
-        """Hand the mixer's gains to the playing mix, without interrupting it."""
+        """Hand the mixer's gains to the mix, without interrupting playback.
+
+        Writing the filter while playing makes mpv seek, which stalls the
+        clip, so a playing mix takes the gains as commands to its volumes and
+        the text catches up before the next seek. A paused clip is written at
+        once and sought on the spot, which drops the sound mpv mixed ahead
+        at the old gains.
+        """
         player = self.player_widget.player if self.player_widget else None
         if player is None or not self.tracks:
             return
         try:
+            if player.pause:
+                self._write_mix(player)
+                player.command("seek", self.position, "absolute", "exact")
+                return
             for position, track in enumerate(self.tracks):
                 player.command("af-command", mixing.MPV_MIX_LABEL, "volume",
                                str(track.gain), mixing.mpv_volume_target(position))
         except Exception:
-            # An mpv too old to aim a command inside the filter: swapping the
-            # filter whole costs a blip of sound, still no seek.
+            # The filter isn't running (mpv is still seeking), or this mpv
+            # can't aim a command inside it: writing it costs a short stall.
             try:
-                player["af"] = mixing.mpv_mix_filter(self.tracks)
+                self._write_mix(player)
             except Exception:
                 pass
 
@@ -482,6 +506,7 @@ class EditorView(QWidget):
         self.timeline.set_position(seconds)
         self._update_time()
         try:
+            self._write_mix(player)          # the seek rebuilds the mix from it
             player.command("seek", seconds, "absolute", "exact")
         except Exception:
             pass
@@ -505,6 +530,8 @@ class EditorView(QWidget):
         player = self.player_widget.player if self.player_widget else None
         if player is not None:
             try:
+                if not forward:
+                    self._write_mix(player)      # stepping back is a seek
                 player.command("frame-step" if forward else "frame-back-step")
             except Exception:
                 pass

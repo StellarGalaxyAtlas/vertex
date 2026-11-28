@@ -1,13 +1,19 @@
 # To-Do
 
 One item at a time, top to bottom unless we decide otherwise. New requests
-and bugs get the next free number: 89.
+and bugs get the next free number: 90.
 
 ---
 
 ## Open
 
 ### Next
+
+**89.**
+**Editor mutes and volumes that don't hold**
+A seek (a click on the timeline, the arrow keys, play from the end) undid
+every mute and volume change made since the clip opened. Fixed on the
+branch; John to try it.
 
 **87.**
 **Wait for OBS when it isn't ready**
