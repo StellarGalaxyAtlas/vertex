@@ -1,7 +1,7 @@
 # To-Do
 
 One item at a time, top to bottom unless we decide otherwise. New requests
-and bugs get the next free number: 90.
+and bugs get the next free number: 91.
 
 ---
 
@@ -13,6 +13,12 @@ and bugs get the next free number: 90.
 **Editor mutes and volumes that don't hold**
 A seek (a click on the timeline, the arrow keys, play from the end) undid
 every mute and volume change made since the clip opened. Fixed on the
+branch; John to try it.
+
+**90.**
+**Laggy seeking in the editor**
+Clicking or dragging on the timeline froze the editor: each mouse move
+waited for mpv to finish decoding up to the last seek. Fixed on the same
 branch; John to try it.
 
 **87.**

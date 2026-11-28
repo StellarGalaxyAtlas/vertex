@@ -2032,7 +2032,8 @@ def test_editor_holds_playback_while_scrubbing_and_mixes_live(qapp, window):
     editor.timeline.scrub_finished.emit()
     assert wait_until(qapp, lambda: editor.position > 1.2, timeout=5)
 
-    player.pause = True                                # paused stays paused
+    editor.toggle_play()                               # paused stays paused
+    assert wait_until(qapp, lambda: player.pause, timeout=2)
     editor.timeline.scrub_started.emit()
     editor.timeline.seek_requested.emit(0.5)
     editor.timeline.scrub_finished.emit()
@@ -2075,6 +2076,36 @@ def test_editor_mix_keeps_its_gains_through_seeks(qapp, window, monkeypatch):
     editor.rows[0].toggle_mute()            # unmuted while paused: heard at once
     player.pause = False
     assert level() > -40
+    window.navigate("library")
+
+
+@pytest.mark.skipif(not ctypes.util.find_library("mpv"), reason="libmpv not installed")
+def test_editor_seeks_one_at_a_time_to_where_the_playhead_is(qapp, window):
+    """A drag sends a seek per mouse move: mpv gets one at a time, never
+    waited on, and the last one is where it lands."""
+    if not _has_gl_display():
+        pytest.skip("the editor needs an OpenGL display (run under xvfb-run)")
+    window.open_clip(next(c for c in window.state.visible if c.name.startswith("Apex")))
+    editor = window.editor
+    player = editor.player_widget.player
+    player["ao"] = "null"
+    player.command("ao-reload")
+    assert wait_until(qapp, lambda: editor.position > 0.2, timeout=15)
+    editor.toggle_play()
+    assert wait_until(qapp, lambda: player.pause, timeout=2)
+
+    sent = []
+    send = player.command_async
+    player.command_async = lambda *args, **kw: (sent.append(args), send(*args, **kw))[1]
+    editor.timeline.scrub_started.emit()
+    for step in range(50):
+        editor.timeline.seek_requested.emit(0.5 + step * 0.05)
+    assert len([a for a in sent if a[0] == "seek"]) == 1
+    editor.timeline.scrub_finished.emit()
+    assert wait_until(qapp, lambda: editor._seek_sent is None and editor._seek_to is None,
+                      timeout=5)
+    assert len([a for a in sent if a[0] == "seek"]) == 2
+    assert abs(player.time_pos - 2.95) < 0.05 and abs(editor.position - 2.95) < 0.05
     window.navigate("library")
 
 

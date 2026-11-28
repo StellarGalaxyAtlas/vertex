@@ -43,6 +43,7 @@ from vertex.ui.widgets import (
 
 SEEK_STEP = 5.0
 SAVE_DELAY_MS = 800
+SEEK_TIMEOUT = 2.0    # s; a seek mpv never reports done stops holding the next
 SCALE_MAX = 1.5      # as the top bar: the controls grow up to this on a big window
 
 
@@ -77,6 +78,8 @@ class EditorView(QWidget):
         self.trim_start, self.trim_end = 0.0, self.duration
         self.position = 0.0
         self._suppress_until = 0.0
+        self._seek_to = None             # where to seek once mpv is done seeking
+        self._seek_sent = None           # when the seek mpv is busy with was sent
         self._resume_after_scrub = False
         self._decoder_logged = False
         self._closing = False
@@ -161,6 +164,7 @@ class EditorView(QWidget):
         layout.addLayout(header)
 
         self.player_widget = MpvWidget()
+        self.player_widget.restarted.connect(self._seek_done, Qt.ConnectionType.QueuedConnection)
         self.player_widget.clicked.connect(self.toggle_play)
         self.player_widget.double_clicked.connect(self._toggle_fullscreen)
         layout.addWidget(self.player_widget, 1)
@@ -434,9 +438,9 @@ class EditorView(QWidget):
         if player is None or not self.tracks:
             return
         try:
-            if player.pause:
+            if self.player_widget.paused:
                 self._write_mix(player)
-                player.command("seek", self.position, "absolute", "exact")
+                self.seek(self.position)
                 return
             for position, track in enumerate(self.tracks):
                 player.command("af-command", mixing.MPV_MIX_LABEL, "volume",
@@ -452,12 +456,9 @@ class EditorView(QWidget):
     def _poll(self) -> None:
         if self._closing or self.player_widget is None or self.player_widget.player is None:
             return
-        player = self.player_widget.player
-        try:
-            position, duration, paused = player.time_pos, player.duration, player.pause
-        except Exception:
-            return
-        if paused is not None and not self._resume_after_scrub:
+        widget = self.player_widget
+        position, duration, paused = widget.time_pos, widget.duration, widget.paused
+        if not self._resume_after_scrub:
             self.play_button.set_icon("play" if paused else "pause", "ON_ACCENT")
         if duration and not self.duration:
             # ffprobe could not say how long the clip is; mpv can.
@@ -468,7 +469,10 @@ class EditorView(QWidget):
             self._start_waves()
         if not self._decoder_logged:
             self._log_decoder()
-        if position is not None and time.monotonic() > self._suppress_until:
+        if self._seek_sent is not None and time.monotonic() - self._seek_sent > SEEK_TIMEOUT:
+            self._seek_done()                # mpv never said; don't wait forever
+        busy = self._seek_sent is not None or self._seek_to is not None
+        if position is not None and not busy and time.monotonic() > self._suppress_until:
             self.position = position
             self.timeline.set_position(position)
             self._update_time()
@@ -489,11 +493,14 @@ class EditorView(QWidget):
         player = self.player_widget.player if self.player_widget else None
         if player is None:
             return
-        paused = bool(player.pause)
+        paused = self.player_widget.paused
         # Starting from outside the selection is almost never what is wanted.
         if paused and not (self.trim_start <= self.position <= self.trim_end - 0.05):
             self.seek(self.trim_start)
-        player.pause = not paused
+        try:
+            self.player_widget.set_paused(not paused)
+        except Exception:
+            return
         self.play_button.set_icon("pause" if paused else "play", "ON_ACCENT")
 
     def seek(self, seconds: float) -> None:
@@ -505,26 +512,48 @@ class EditorView(QWidget):
         self._suppress_until = time.monotonic() + 0.3
         self.timeline.set_position(seconds)
         self._update_time()
+        self._seek_to = seconds
+        if self._seek_sent is None:
+            self._send_seek()
+
+    def _send_seek(self) -> None:
+        """Send mpv the latest seek, without waiting for it.
+
+        mpv starts an exact seek over each time it gets another, and answers
+        nothing while it decodes up to the frame: so mpv has one seek at a
+        time, and the next goes to wherever the playhead is by then.
+        """
+        player = self.player_widget.player if self.player_widget else None
+        target, self._seek_to = self._seek_to, None
+        if player is None or target is None:
+            return
         try:
             self._write_mix(player)          # the seek rebuilds the mix from it
-            player.command("seek", seconds, "absolute", "exact")
+            player.command_async("seek", target, "absolute", "exact")
+            self._seek_sent = time.monotonic()
         except Exception:
-            pass
+            self._seek_sent = None
+
+    def _seek_done(self) -> None:
+        """mpv shows the frame it sought to: send the next seek, if any."""
+        self._seek_sent = None
+        if self._seek_to is not None and not self._closing:
+            self._send_seek()
 
     def _scrub_started(self) -> None:
         """Hold a playing clip while the playhead is dragged; it plays on from
         wherever the playhead is let go."""
         player = self.player_widget.player if self.player_widget else None
-        if player is None or player.pause:
+        if player is None or self.player_widget.paused:
             return
         self._resume_after_scrub = True
-        player.pause = True
+        self.player_widget.set_paused(True)
 
     def _scrub_finished(self) -> None:
         resume, self._resume_after_scrub = self._resume_after_scrub, False
         player = self.player_widget.player if self.player_widget else None
         if resume and player is not None and not self._closing:
-            player.pause = False
+            self.player_widget.set_paused(False)
 
     def _frame_step(self, forward: bool) -> None:
         player = self.player_widget.player if self.player_widget else None
@@ -644,7 +673,7 @@ class EditorView(QWidget):
             self.status.setText("The selection is empty.")
             return
         if self.player_widget and self.player_widget.player and \
-                not self.player_widget.player.pause:
+                not self.player_widget.paused:
             self.toggle_play()
         dialog = ExportDialog(self, self.context, self.clip, self.trim_start, self.trim_end,
                               [*self.tracks], self.info, share)

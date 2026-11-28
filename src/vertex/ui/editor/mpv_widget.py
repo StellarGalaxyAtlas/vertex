@@ -32,6 +32,7 @@ def _get_proc_address(_ctx, name: bytes) -> int:
 
 
 _PROC_ADDRESS = mpv.MpvGlGetProcAddressFn(_get_proc_address)
+_OBSERVED = {"time-pos": "time_pos", "duration": "duration", "pause": "paused"}
 
 
 def _native_display() -> dict:
@@ -57,6 +58,7 @@ def _native_display() -> dict:
 class MpvWidget(QOpenGLWidget):
     clicked = Signal()
     double_clicked = Signal()
+    restarted = Signal()             # playback goes on after a seek or a load
     _frame_ready = Signal()
 
     def __init__(self, parent=None):
@@ -84,7 +86,24 @@ class MpvWidget(QOpenGLWidget):
             self.player = mpv.MPV(**options)     # an mpv without that hwdec mode
         self._render = None
         self._frame_ready.connect(self.update, Qt.ConnectionType.QueuedConnection)
+        # What the editor reads many times a second, kept up to date from mpv's
+        # event thread: reading a property waits for mpv, which takes a fifth
+        # of a second while it decodes up to a seek.
+        self.time_pos = self.duration = None
+        self.paused = False
+        for name in _OBSERVED:
+            self.player.observe_property(name, self._observed)
+        # Runs on mpv's event thread; the slots run on ours.
+        self.player.event_callback("playback-restart")(lambda _event: self.restarted.emit())
         self.setMinimumHeight(160)
+
+    def _observed(self, name, value):
+        setattr(self, _OBSERVED[name], bool(value) if name == "pause" else value)
+
+    def set_paused(self, paused: bool) -> None:
+        """Pause or play, without waiting for mpv."""
+        self.paused = paused
+        self.player.command_async("set", "pause", "yes" if paused else "no")
 
     def initializeGL(self):
         self._render = mpv.MpvRenderContext(
