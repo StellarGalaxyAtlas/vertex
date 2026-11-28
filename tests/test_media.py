@@ -1,4 +1,5 @@
 import os
+import subprocess
 import threading
 
 import pytest
@@ -161,7 +162,7 @@ class TestWithFfmpeg:
 
     def test_waveform(self, sample_clip):
         levels = waveform.peaks(sample_clip, 0, 4.0, buckets=50)
-        assert 45 <= len(levels) <= 51
+        assert len(levels) == 50
         assert max(levels) > 0.1          # lavfi's sine peaks at 1/8 full scale
         silent = waveform.peaks(sample_clip, 2, 4.0, buckets=50)
         assert max(silent) < 0.01
@@ -169,6 +170,28 @@ class TestWithFfmpeg:
         cancel = threading.Event()
         cancel.set()
         assert waveform.peaks(sample_clip, 0, 4.0, cancel=cancel) == []
+
+    def test_waveform_peaks_of_highs_and_one_side(self, tmp_path):
+        # Half-scale 6 kHz in the left channel only, for 1 of 2 seconds:
+        # its peak is what is drawn, not what a mono, low-rate copy keeps.
+        path = str(tmp_path / "left.wav")
+        subprocess.run(["ffmpeg", "-v", "error", "-y", "-f", "lavfi", "-i",
+                        "aevalsrc='0.5*sin(2*PI*6000*t)|0':s=48000:d=1", path],
+                       check=True, capture_output=True)
+        levels = waveform.peaks(path, 0, 2.0, buckets=20)
+        assert len(levels) == 20
+        assert all(0.45 < level <= 0.51 for level in levels[:10])
+        assert levels[10:] == [0.0] * 10      # the audio ended; the clip goes on
+
+    def test_waveform_low_sample_rate(self, tmp_path):
+        # 8 kHz: an ffmpeg frame is longer than a bucket, and covers it.
+        path = str(tmp_path / "low.wav")
+        subprocess.run(["ffmpeg", "-v", "error", "-y", "-f", "lavfi", "-i",
+                        "aevalsrc='0.5*sin(2*PI*300*t)':s=8000:d=2", path],
+                       check=True, capture_output=True)
+        levels = waveform.peaks(path, 0, 2.0, buckets=400)
+        assert len(levels) == 400
+        assert min(levels[:-2]) > 0.45
 
     def test_trim_keeps_every_track_and_its_title(self, sample_clip, tmp_path):
         out = str(tmp_path / "trimmed.mp4")
@@ -270,3 +293,18 @@ class TestWithFfmpeg:
         assert cache.cached_thumbnail(sample_clip) is None     # another size: made again
         assert QImage(cache.thumbnail(sample_clip)).width() == 640
         assert cache.prune([sample_clip]) == 1                 # the old one goes
+
+
+class TestWaveformParsing:
+    def test_level(self):
+        assert waveform._level(b"-inf\n") == 0.0
+        assert waveform._level(b"nan") == 0.0
+        assert waveform._level(b"0.000000\n") == 1.0
+        assert waveform._level(b"3.5") == 1.0             # a float decoder can go over
+        assert abs(waveform._level(b"-20.0") - 0.1) < 1e-9
+
+    def test_bucket(self):
+        line = b"frame:3    pts:1440    pts_time:0.75\n"
+        assert waveform._bucket(line, 2.0, 100, 0) == 37
+        assert waveform._bucket(b"frame:9 pts:9 pts_time:9.0", 2.0, 100, 0) == 99
+        assert waveform._bucket(b"frame:9 pts:NOPTS pts_time:NOPTS", 2.0, 100, 5) == 5

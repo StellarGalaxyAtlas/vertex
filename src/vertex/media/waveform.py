@@ -2,67 +2,69 @@
 
 from __future__ import annotations
 
-import array
+import math
 import subprocess
-import sys
 import threading
 
 from vertex.media.ffmpeg import BASE
 from vertex.platform import NO_WINDOW
 
-# A lane is a couple of thousand pixels wide at most, so 4 kHz mono still
-# leaves ~100 samples behind every pixel column, and decodes fast.
-PEAK_RATE = 4000
 PEAK_BUCKETS = 2000
-FULL_SCALE = 32768.0
-_BIG_ENDIAN = sys.byteorder == "big"
+# ffmpeg cuts the audio into frames a quarter of a bucket long (at 48 kHz) and
+# reports each one's peak; the frames are then put into buckets by their time.
+# The number of frames stays the same however long the clip is.
+FRAMES_PER_BUCKET = 4
+FRAME_RATE_GUESS = 48000
+_KEY = b"lavfi.astats.Overall.Peak_level="
+
+
+def command(clip_path: str, index: int, frame_samples: int) -> list[str]:
+    # The peak is taken at the stream's own rate and over all its channels:
+    # resampling cuts off the highs and a mono downmix halves what is panned
+    # to one side, and both left loud music drawn as a thin line.
+    graph = (f"asetnsamples=n={frame_samples}:p=0,"
+             "astats=metadata=1:reset=1:measure_perchannel=none:measure_overall=Peak_level,"
+             "ametadata=mode=print:key=lavfi.astats.Overall.Peak_level:file=pipe\\\\:1")
+    return [*BASE, "-v", "error", "-i", clip_path, "-map", f"0:a:{index}", "-vn", "-sn", "-dn",
+            "-af", graph, "-f", "null", "-"]
 
 
 def peaks(clip_path: str, index: int, duration: float, buckets: int = PEAK_BUCKETS,
           cancel: threading.Event | None = None) -> list[float]:
-    """Peak level per time slice of audio stream `index`, as floats 0-1.
+    """Peak level per time slice of audio stream `index`, as floats 0-1:
+    `buckets` of them, each `duration / buckets` long.
 
     Empty when the stream will not decode or on cancellation: a waveform is
     decoration, and a caller that cannot have one draws a plain lane.
 
-    The PCM is reduced as it arrives, so memory stays at one 64 KB read
-    however long the clip is. Blocking; call from a worker thread.
+    ffmpeg does the measuring; what comes back is a few lines of text per
+    bucket. Blocking; call from a worker thread.
     """
     if duration <= 0 or buckets <= 0:
         return []
-    argv = [*BASE, "-v", "error", "-i", clip_path, "-map", f"0:a:{index}", "-vn",
-            "-ac", "1", "-ar", str(PEAK_RATE), "-f", "s16le", "-"]
+    frame_samples = max(1, int(duration * FRAME_RATE_GUESS / buckets / FRAMES_PER_BUCKET))
     try:
-        proc = subprocess.Popen(argv, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
-                                **NO_WINDOW)
+        proc = subprocess.Popen(command(clip_path, index, frame_samples),
+                                stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, **NO_WINDOW)
     except OSError:
         return []
 
-    per_bucket = max(1, round(duration * PEAK_RATE / buckets))
     levels: list[float] = []
-    peak = filled = 0
-    tail = b""
+    bucket = 0
     try:
-        while chunk := proc.stdout.read(1 << 16):
+        for line in proc.stdout:
             if cancel is not None and cancel.is_set():
                 return []
-            data = tail + chunk          # s16le is two bytes; a read can split one
-            usable = len(data) - len(data) % 2
-            tail, data = data[usable:], data[:usable]
-            samples = array.array("h")
-            samples.frombytes(data)
-            if _BIG_ENDIAN:
-                samples.byteswap()
-            at = 0
-            while at < len(samples):
-                take = min(per_bucket - filled, len(samples) - at)
-                window = samples[at:at + take]
-                peak = max(peak, max(window), -min(window))
-                at += take
-                filled += take
-                if filled >= per_bucket:
-                    levels.append(min(1.0, peak / FULL_SCALE))
-                    peak = filled = 0
+            if line.startswith(b"frame:"):
+                bucket = _bucket(line, duration, buckets, bucket)
+            elif line.startswith(_KEY):
+                level = _level(line[len(_KEY):])
+                if bucket >= len(levels):
+                    # A frame longer than a bucket (a low sample rate) covered
+                    # the ones it skipped; before the first frame is silence.
+                    fill = levels[-1] if levels else 0.0
+                    levels.extend([fill] * (bucket - len(levels)) + [0.0])
+                levels[bucket] = max(levels[bucket], level)
         proc.wait(timeout=10)
     except (subprocess.SubprocessError, OSError, ValueError):
         return []
@@ -70,8 +72,30 @@ def peaks(clip_path: str, index: int, duration: float, buckets: int = PEAK_BUCKE
         if proc.poll() is None:
             proc.kill()
             proc.wait()
-    if proc.returncode != 0:
+    if proc.returncode != 0 or not levels:
         return []        # no such stream, or a codec this build cannot decode
-    if filled:
-        levels.append(min(1.0, peak / FULL_SCALE))
-    return levels
+    # Audio that ends before the clip does is silent for the rest of it.
+    return levels + [0.0] * (buckets - len(levels))
+
+
+def _bucket(line: bytes, duration: float, buckets: int, previous: int) -> int:
+    """The bucket a `frame:N pts:P pts_time:T` line's frame starts in."""
+    for field in line.split():
+        if field.startswith(b"pts_time:"):
+            try:
+                seconds = float(field[9:])
+            except ValueError:
+                return previous
+            return max(0, min(buckets - 1, int(seconds / duration * buckets)))
+    return previous
+
+
+def _level(value: bytes) -> float:
+    """astats' peak in dBFS ("-inf" for silence) as a level 0-1."""
+    try:
+        db = float(value)
+    except ValueError:
+        return 0.0
+    if math.isnan(db):
+        return 0.0
+    return min(1.0, 10 ** (db / 20)) if db > -200 else 0.0

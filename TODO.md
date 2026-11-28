@@ -1,13 +1,21 @@
 # To-Do
 
 One item at a time, top to bottom unless we decide otherwise. New requests
-and bugs get the next free number: 92.
+and bugs get the next free number: 95.
 
 ---
 
 ## Open
 
 ### Next
+
+**94.**
+**Waveforms as loud as the track**
+In the editor, some tracks (Media most) showed only small spikes though they
+sound loud: the peaks were measured on a mono, 4 kHz copy of each track,
+which halved what is panned to one side and dropped everything above 2 kHz.
+Now ffmpeg measures each track at its own rate over all its channels, and
+the peaks sit at their time in the clip. Built on the branch; John to try it.
 
 **87.**
 **Wait for OBS when it isn't ready**
