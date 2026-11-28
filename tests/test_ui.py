@@ -3038,7 +3038,7 @@ def test_settings_backs_up_and_restores_what_is_picked(qapp, window, library_dir
     assert wait_until(qapp, lambda: settings.backups.rows.count() == 1)
     # It says clips aren't in a backup, and where they are to copy them.
     assert context.config.resolved_clip_dir() in settings.backups.clips_folder
-    assert "Clips aren't backed up" in [w.text() for w in settings.pages["backup"]
+    assert "Clips are NOT included in the backup" in [w.text() for w in settings.pages["backup"]
                                         .findChildren(QLabel)]
     row = settings.backups.rows.itemAt(0).widget()
     assert any(w.text().startswith("Settings and tags for") for w in row.findChildren(QLabel))
@@ -3053,7 +3053,7 @@ def test_settings_backs_up_and_restores_what_is_picked(qapp, window, library_dir
     settings.backups.export_requested.emit()
     assert wait_until(qapp, lambda: os.path.exists(target + ".zip"))
     assert wait_until(qapp, lambda: settings.banner.text().startswith("Saved your settings"))
-    assert settings.banner.text().endswith("Clips aren't in it.")
+    assert settings.banner.text().endswith("Clips are NOT included.")
 
     # Changed since: both come back, but only what was picked.
     context.library.set_tags(names[0], "Valorant", [])

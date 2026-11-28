@@ -493,7 +493,7 @@ class SettingsView(QWidget):
 
         def done(contents) -> None:
             self.banner.show_message(f"Saved your settings and library to "
-                                     f"{paths.tilde(target)}. Clips aren't in it.", "ok")
+                                     f"{paths.tilde(target)}. Clips are NOT included.", "ok")
 
         def failed(exc) -> None:
             self.banner.show_message(f"Couldn't save the backup: {exc}", "error", 10000)

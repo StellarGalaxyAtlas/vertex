@@ -12,9 +12,10 @@ and bugs get the next free number: 92.
 **91.**
 **Say plainly that a backup has no clips**
 Settings › Backup said it in one short sentence, and each automatic backup
-showed "212 clips". The page now says "Clips aren't backed up", where the
-clips folder is (with a button to open it), and "Settings and tags for 212
-clips"; the toast and `vertex backup` say the same. Done on the branch; John
+showed "212 clips". The page now has an amber "Clips are NOT included in the
+backup" box (mockup A of three) with where the clips folder is and a button
+to open it, and rows read "Settings and tags for 212 clips"; the toast and
+`vertex backup` say the same. Done on the branch; John
 to try it.
 
 **87.**

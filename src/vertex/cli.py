@@ -84,9 +84,9 @@ def _parser() -> argparse.ArgumentParser:
     actions = backup.add_subparsers(dest="action", required=True)
     export = actions.add_parser(
         "export", help="save your settings and library to one file (not the clips)",
-        description="Save your settings and library (games, people, titles, favorites, "
-                    "trims) to one file. Clips aren't in it: copy your clips folder "
-                    "yourself to keep them.")
+        description="Save your settings and the library database (games, people, titles, "
+                    "favorites, trims) to one file. Clips are NOT included: copy your "
+                    "clips folder yourself to keep them.")
     export.add_argument("file", nargs="?",
                         help="where to save it (default: \"Vertex backup DATE.zip\" here)")
     restore = actions.add_parser("import", help="put a backup back (quit Vertex first)")
@@ -233,7 +233,7 @@ def _backup(args) -> int:
         clips = (f" (tags for {fmt.plural(contents.clips, 'clip')})"
                  if "library" in contents.parts else "")
         print(f"Saved your {held}{clips} to {paths.tilde(os.path.abspath(target))}.")
-        print(f"Clips aren't in it. To keep them, copy "
+        print(f"Clips are NOT included. To keep them, copy "
               f"{paths.tilde(config.resolved_clip_dir())} too.")
         return 0
 

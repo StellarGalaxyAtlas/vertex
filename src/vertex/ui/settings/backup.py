@@ -68,8 +68,8 @@ class BackupPage(QObject):
 
     def __init__(self, parent):
         super().__init__(parent)
-        make = Section("Make a backup", "Your settings and library (games, people, titles, "
-                                        "favorites, trims) in one file.")
+        make = Section("Make a backup", "Your settings and the library database (games, "
+                                        "people, titles, favorites, trims) in one file.")
         make.add(self._no_clips())
         make.body.addLayout(_left(button("Export backup…", "primary", "export",
                                          on_click=self.export_requested.emit)))
@@ -91,18 +91,20 @@ class BackupPage(QObject):
         self.set_backups([])
 
     def _no_clips(self) -> QWidget:
+        """The note, in amber, that clips aren't in a backup."""
         box = QFrame()
         box.setObjectName("NoClips")
         theme.style(box, lambda: f"#NoClips {{ background: {theme.CARD_BG}; "
+                                 f"border-left: 4px solid {theme.WARN}; "
                                  f"border-radius: {theme.RADIUS_SMALL}px; }}")
         line = QHBoxLayout(box)
-        line.setContentsMargins(14, 10, 10, 10)
+        line.setContentsMargins(16, 12, 12, 12)
         line.setSpacing(12)
         text = QVBoxLayout()
-        text.setSpacing(2)
-        title = label("Clips aren't backed up")
-        title.setStyleSheet("font-weight: 600;")
-        text.addWidget(title)
+        text.setSpacing(4)
+        self.clips_title = label("Clips are NOT included in the backup", "Subheading")
+        theme.style(self.clips_title, lambda: f"color: {theme.WARN};")
+        text.addWidget(self.clips_title)
         self.clips_note = label("", "Muted", wrap=True)
         text.addWidget(self.clips_note)
         line.addLayout(text, 1)
@@ -113,8 +115,9 @@ class BackupPage(QObject):
 
     def set_clips_folder(self, folder: str) -> None:
         self.clips_folder = folder
-        self.clips_note.setText(f"To keep them, copy your clips folder too: {paths.tilde(folder)}"
-                                if folder else "To keep them, copy your clips folder too.")
+        where = f": {paths.tilde(folder)}" if folder else ""
+        self.clips_note.setText("Only your settings and the library database are. To keep "
+                                f"your clips, copy their folder too{where}")
 
     def _open_clips(self) -> None:
         if self.clips_folder:
