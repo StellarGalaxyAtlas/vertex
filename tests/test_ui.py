@@ -3081,7 +3081,7 @@ def test_library_picks_several_clips_and_acts_on_them_at_once(qapp, window, monk
 
 def test_settings_backs_up_and_restores_what_is_picked(qapp, window, library_dir, tmp_path,
                                                          monkeypatch):
-    from PySide6.QtWidgets import QFileDialog
+    from PySide6.QtWidgets import QFileDialog, QLabel
 
     from vertex import backup
     from vertex.ui import theme
@@ -3094,7 +3094,15 @@ def test_settings_backs_up_and_restores_what_is_picked(qapp, window, library_dir
     assert wait_until(qapp, lambda: backup.automatic(context.config))
     window.navigate("settings")
     settings.show_page("backup")
-    assert wait_until(qapp, lambda: settings.backups.rows.count() == 1)
+    # The backup's row, not the "None yet" shown until the list is read.
+    assert wait_until(qapp, lambda: settings.backups.rows.count() == 1 and
+                      settings.backups.rows.itemAt(0).widget().objectName() == "BackupRow")
+    # It says clips aren't in a backup, and where they are to copy them.
+    assert context.config.resolved_clip_dir() in settings.backups.clips_folder
+    assert "Clips are NOT included in the backup" in [w.text() for w in settings.pages["backup"]
+                                        .findChildren(QLabel)]
+    row = settings.backups.rows.itemAt(0).widget()
+    assert any(w.text().startswith("Settings and tags for") for w in row.findChildren(QLabel))
     settings.backups.daily.setChecked(False)
     assert Config.load().daily_backup is False
 
@@ -3106,6 +3114,7 @@ def test_settings_backs_up_and_restores_what_is_picked(qapp, window, library_dir
     settings.backups.export_requested.emit()
     assert wait_until(qapp, lambda: os.path.exists(target + ".zip"))
     assert wait_until(qapp, lambda: settings.banner.text().startswith("Saved your settings"))
+    assert settings.banner.text().endswith("Clips are NOT included.")
 
     # Changed since: both come back, but only what was picked.
     context.library.set_tags(names[0], "Valorant", [])

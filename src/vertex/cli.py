@@ -12,6 +12,7 @@
     vertex watch                follow changes and notifications, as JSON lines
     vertex doctor               check dependencies
     vertex backup export [FILE] save your settings and library to one file
+                                (not the clips: copy their folder yourself)
     vertex backup import FILE [--only settings|library]
                                 put a backup back (quit Vertex first)
     vertex install-desktop      add Vertex to the start menu (and autostart)
@@ -78,9 +79,14 @@ def _parser() -> argparse.ArgumentParser:
     install.add_argument("--autostart", action=argparse.BooleanOptionalAction, default=None,
                          help="start Vertex in the tray when you log in")
     commands.add_parser("uninstall-desktop", help="remove the start menu entry and autostart")
-    backup = commands.add_parser("backup", help="back up or restore your settings and library")
+    backup = commands.add_parser(
+        "backup", help="back up or restore your settings and library (not the clips)")
     actions = backup.add_subparsers(dest="action", required=True)
-    export = actions.add_parser("export", help="save your settings and library to one file")
+    export = actions.add_parser(
+        "export", help="save your settings and library to one file (not the clips)",
+        description="Save your settings and the library database (games, people, titles, "
+                    "favorites, trims) to one file. Clips are NOT included: copy your "
+                    "clips folder yourself to keep them.")
     export.add_argument("file", nargs="?",
                         help="where to save it (default: \"Vertex backup DATE.zip\" here)")
     restore = actions.add_parser("import", help="put a backup back (quit Vertex first)")
@@ -218,13 +224,17 @@ def _backup(args) -> int:
         if os.path.isdir(target):
             target = os.path.join(target, backup.default_name())
         try:
-            contents = backup.export(target, Config.load_or_default())
+            config = Config.load_or_default()
+            contents = backup.export(target, config)
         except (OSError, backup.BackupError) as exc:
             print(f"Couldn't save the backup: {exc}", file=sys.stderr)
             return 1
         held = "settings and library" if "library" in contents.parts else "settings"
-        clips = f" ({fmt.plural(contents.clips, 'clip')})" if "library" in contents.parts else ""
+        clips = (f" (tags for {fmt.plural(contents.clips, 'clip')})"
+                 if "library" in contents.parts else "")
         print(f"Saved your {held}{clips} to {paths.tilde(os.path.abspath(target))}.")
+        print(f"Clips are NOT included. To keep them, copy "
+              f"{paths.tilde(config.resolved_clip_dir())} too.")
         return 0
 
     if ipc.is_running():
@@ -268,7 +278,7 @@ def _restored(restored) -> str:
     what = [part for part, there in (("settings", restored.settings),
                                      ("library", LIBRARY in restored.picks)) if there]
     lines = [f"Restored your {' and '.join(what)}"
-             + (f" ({fmt.plural(restored.clips, 'clip')})." if LIBRARY in restored.picks
+             + (f" (tags for {fmt.plural(restored.clips, 'clip')})." if LIBRARY in restored.picks
                 else ".")]
     if restored.left_out:
         items = setting_groups.items()

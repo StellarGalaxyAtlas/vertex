@@ -178,7 +178,10 @@ def test_cli_exports_and_imports(tmp_path, monkeypatch, capsys):
     assert cli.main(["backup", "export"]) == 0
     target = tmp_path / backup.default_name()
     assert target.exists()
-    assert "settings and library (2 clips)" in capsys.readouterr().out
+    out = capsys.readouterr().out
+    assert "settings and library (tags for 2 clips)" in out
+    # The clips themselves aren't in it, and it says where they are to copy.
+    assert f"Clips are NOT included. To keep them, copy {config.clip_path} too." in out
     library = Library(config.resolved_data_dir())
     library.set_tags("a.mp4", "Valorant", [])
     library.close()
@@ -186,7 +189,7 @@ def test_cli_exports_and_imports(tmp_path, monkeypatch, capsys):
     assert cli.main(["backup", "import", str(target)]) == 2
     assert _tags(config)["a.mp4"][0] == "Valorant"
     assert cli.main(["backup", "import", str(target), "--only", "library", "--yes"]) == 0
-    assert "Restored your library (2 clips)." in capsys.readouterr().out
+    assert "Restored your library (tags for 2 clips)." in capsys.readouterr().out
     assert Config.load().game_names == {"Apex": "Apex Legends"}
     assert _tags(config)["a.mp4"][0] == "Apex Legends"
     # Most clips gone from the clips folder: it says where to look.
