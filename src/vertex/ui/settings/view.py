@@ -472,7 +472,8 @@ class SettingsView(QWidget):
         self.stack.addWidget(self.pages["backup"])
 
     def show_backups(self) -> None:
-        """List the automatic backups again."""
+        """Say again where the clips are, and list the automatic backups."""
+        self.backups.set_clips_folder(self.context.config.resolved_clip_dir())
         config = copy.deepcopy(self.context.config)
         workers.run(lambda: backup.automatic(config), self.backups.set_backups,
                     lambda exc: logs.APP.warning("Couldn't list the backups: %s", exc))
@@ -491,9 +492,8 @@ class SettingsView(QWidget):
         config = copy.deepcopy(self.context.config)
 
         def done(contents) -> None:
-            self.banner.show_message(f"Saved your settings and library "
-                                     f"({fmt.plural(contents.clips, 'clip')}) to "
-                                     f"{paths.tilde(target)}.", "ok")
+            self.banner.show_message(f"Saved your settings and library to "
+                                     f"{paths.tilde(target)}. Clips aren't in it.", "ok")
 
         def failed(exc) -> None:
             self.banner.show_message(f"Couldn't save the backup: {exc}", "error", 10000)

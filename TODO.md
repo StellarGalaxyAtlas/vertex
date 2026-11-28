@@ -1,13 +1,21 @@
 # To-Do
 
 One item at a time, top to bottom unless we decide otherwise. New requests
-and bugs get the next free number: 91.
+and bugs get the next free number: 92.
 
 ---
 
 ## Open
 
 ### Next
+
+**91.**
+**Say plainly that a backup has no clips**
+Settings › Backup said it in one short sentence, and each automatic backup
+showed "212 clips". The page now says "Clips aren't backed up", where the
+clips folder is (with a button to open it), and "Settings and tags for 212
+clips"; the toast and `vertex backup` say the same. Done on the branch; John
+to try it.
 
 **87.**
 **Wait for OBS when it isn't ready**

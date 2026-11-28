@@ -5,7 +5,8 @@ from __future__ import annotations
 
 import time
 
-from PySide6.QtCore import QObject, Qt, Signal
+from PySide6.QtCore import QObject, Qt, QUrl, Signal
+from PySide6.QtGui import QDesktopServices
 from PySide6.QtWidgets import (
     QCheckBox,
     QFrame,
@@ -15,7 +16,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from vertex import APP_NAME, backup, fmt, setting_groups
+from vertex import APP_NAME, backup, fmt, paths, setting_groups
 from vertex.core import storage
 from vertex.setting_groups import LIBRARY
 from vertex.ui import theme
@@ -48,10 +49,18 @@ def trash_note() -> str:
             "What you have now is kept beside it as a .bak file, so you can undo this.")
 
 
+def held(contents: backup.Contents) -> str:
+    """What a backup holds, in a few words: never the clips themselves."""
+    if "library" not in contents.parts:
+        return "Settings"
+    return f"Settings and tags for {fmt.plural(contents.clips, 'clip')}"
+
+
 class BackupPage(QObject):
     """The tab's two sections. `export_requested` and `open_requested` come
     from the buttons, `restore_requested` with the path of an automatic
-    backup."""
+    backup. It says first that clips aren't in a backup, and where they
+    are, to copy them by hand."""
 
     export_requested = Signal()
     open_requested = Signal()
@@ -60,13 +69,15 @@ class BackupPage(QObject):
     def __init__(self, parent):
         super().__init__(parent)
         make = Section("Make a backup", "Your settings and library (games, people, titles, "
-                                        "trims) in one file. Clips aren't in it.")
+                                        "favorites, trims) in one file.")
+        make.add(self._no_clips())
         make.body.addLayout(_left(button("Export backup…", "primary", "export",
                                          on_click=self.export_requested.emit)))
         self.daily = Toggle()
         make.add_row("Back up every day",
                      self.daily, f"Keeps the last {backup.AUTOMATIC_KEPT} in the library folder")
-        restore = Section("Restore", "Put back a backup, all of it or what you pick.")
+        restore = Section("Restore", "Put back a backup, all of it or what you pick. "
+                                     "Your clips stay as they are.")
         restore.body.addLayout(_left(button("Restore from a file…", icon="folder",
                                             on_click=self.open_requested.emit)))
         self.list_title = label("Automatic backups", "Muted")
@@ -78,6 +89,36 @@ class BackupPage(QObject):
         restore.add(self.rows_host)
         self.sections = [make, restore]
         self.set_backups([])
+
+    def _no_clips(self) -> QWidget:
+        box = QFrame()
+        box.setObjectName("NoClips")
+        theme.style(box, lambda: f"#NoClips {{ background: {theme.CARD_BG}; "
+                                 f"border-radius: {theme.RADIUS_SMALL}px; }}")
+        line = QHBoxLayout(box)
+        line.setContentsMargins(14, 10, 10, 10)
+        line.setSpacing(12)
+        text = QVBoxLayout()
+        text.setSpacing(2)
+        title = label("Clips aren't backed up")
+        title.setStyleSheet("font-weight: 600;")
+        text.addWidget(title)
+        self.clips_note = label("", "Muted", wrap=True)
+        text.addWidget(self.clips_note)
+        line.addLayout(text, 1)
+        line.addWidget(button("Open clips folder", icon="folder", on_click=self._open_clips),
+                       0, Qt.AlignmentFlag.AlignVCenter)
+        self.set_clips_folder("")
+        return box
+
+    def set_clips_folder(self, folder: str) -> None:
+        self.clips_folder = folder
+        self.clips_note.setText(f"To keep them, copy your clips folder too: {paths.tilde(folder)}"
+                                if folder else "To keep them, copy your clips folder too.")
+
+    def _open_clips(self) -> None:
+        if self.clips_folder:
+            QDesktopServices.openUrl(QUrl.fromLocalFile(self.clips_folder))
 
     def set_backups(self, found: list[tuple[str, backup.Contents]]) -> None:
         while self.rows.count():
@@ -99,7 +140,7 @@ class BackupPage(QObject):
         line.setContentsMargins(14, 6, 6, 6)
         line.setSpacing(10)
         line.addWidget(label(when(contents.created)))
-        line.addWidget(label(fmt.plural(contents.clips, "clip"), "Muted"), 1)
+        line.addWidget(label(held(contents), "Muted"), 1)
         line.addWidget(button("Restore…", on_click=lambda: self.restore_requested.emit(path)))
         return row
 
