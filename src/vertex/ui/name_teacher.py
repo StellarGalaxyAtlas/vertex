@@ -6,7 +6,7 @@ from __future__ import annotations
 import datetime
 import os
 
-from PySide6.QtCore import QSize, Qt, Signal
+from PySide6.QtCore import Qt, Signal
 from PySide6.QtWidgets import (
     QApplication,
     QComboBox,
@@ -14,7 +14,6 @@ from PySide6.QtWidgets import (
     QFrame,
     QGridLayout,
     QHBoxLayout,
-    QLabel,
     QLineEdit,
     QPushButton,
     QVBoxLayout,
@@ -32,7 +31,7 @@ from vertex.core.name_patterns import (
     formats_for,
     from_marks,
 )
-from vertex.ui import icons, theme
+from vertex.ui import theme
 from vertex.ui.widgets import FlowLayout, IconButton, Toggle, button, label
 
 OWN = "Something else"
@@ -63,8 +62,6 @@ class NameTeacher(QWidget):
         layout.setContentsMargins(0, 0, 0, 0)
         layout.setSpacing(12)
 
-        layout.addWidget(label("Which app recorded them? Vertex knows how these name "
-                               "their clips.", "Muted", wrap=True))
         apps = QWidget()
         flow = FlowLayout(apps)
         self.app_buttons: dict[str, QPushButton] = {}
@@ -344,14 +341,24 @@ class NameTeacher(QWidget):
         while self.preview.count():
             self.preview.takeAt(0).widget().deleteLater()
         names = self._names
-        if pattern is None or not names:
+        if not names:
             self.preview_title.hide()
             self.preview_host.hide()
             return
+        if pattern is None:
+            # Nothing picked yet: the clips it is for.
+            self.preview_title.setText(fmt.plural(len(names), "clip"))
+            for row, name in enumerate(names[:PREVIEW_ROWS]):
+                self.preview.addWidget(label(name, "Muted"), row, 0)
+            if len(names) > PREVIEW_ROWS:
+                self.preview.addWidget(label(f"and {len(names) - PREVIEW_ROWS} more", "Dim"),
+                                       PREVIEW_ROWS, 0)
+            self.preview_title.show()
+            self.preview_host.show()
+            return
         readings = [(name, pattern.read(name)) for name in names]
-        read = sum(1 for _n, reading in readings if reading is not None)
-        self.preview_title.setText(f"What Vertex reads: {read} of "
-                                   f"{fmt.plural(len(names), 'clip')}")
+        tagged = sum(1 for _n, reading in readings if reading is not None and reading.game)
+        self.preview_title.setText(f"Tags {tagged} of {fmt.plural(len(names), 'clip')}")
         # The ones it doesn't read first: they are the ones to look at.
         readings.sort(key=lambda item: item[1] is not None)
         for row, (name, reading) in enumerate(readings[:PREVIEW_ROWS]):
@@ -372,38 +379,98 @@ class NameTeacher(QWidget):
 # --- The apps Vertex reads names with ----------------------------------------------
 
 
-def _same(one: NamePattern, other: NamePattern) -> bool:
+def same_app(one: NamePattern, other: NamePattern) -> bool:
     """Whether `other` takes `one`'s place: the same app, or for names marked
     by hand, the same marks."""
     return one.app == other.app and (one.app != OWN_APP or one.template == other.template)
 
 
-class _Grip(QLabel):
-    """The handle a source row is dragged by."""
+# What the order of the apps means, said wherever they are listed.
+ORDER_NOTE = "One after the other: each app only tags the clips the ones before it left " \
+             "without a game."
 
-    def __init__(self, sources: NameSources, row: QWidget):
-        super().__init__()
-        self._sources, self._row = sources, row
-        theme.themed(self, lambda: self.setPixmap(
-            icons.icon("grip", "TEXT_DIM", 16).pixmap(QSize(16, 16))), "icon")
-        self.setCursor(Qt.CursorShape.OpenHandCursor)
-        self.setToolTip("Drag to change the order")
 
-    def mousePressEvent(self, event):
-        self.setCursor(Qt.CursorShape.ClosedHandCursor)
-        event.accept()
+def left_untagged(names, patterns, tagged=()) -> list[str]:
+    """The names no app in `patterns` (nor Moments' naming) reads a game
+    from, leaving out the clips in `tagged` that have a game already."""
+    tagged = set(tagged)
+    return [name for name in names
+            if name not in tagged and naming.tagger_of(name, patterns) is None]
 
-    def mouseMoveEvent(self, event):
-        self._sources._drag(self._row, event.globalPosition().toPoint().y())
 
-    def mouseReleaseEvent(self, event):
-        self.setCursor(Qt.CursorShape.OpenHandCursor)
-        self._sources._dropped()
+class SourceChain(QWidget):
+    """The apps Vertex reads clip names with, numbered in the order they are
+    tried, each with how many clips it tags, then the conventions Vertex
+    always knows. `removed` carries the index of a row taken out."""
+
+    removed = Signal(int)
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self._rows: list[QFrame] = []
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(0, 0, 0, 0)
+        layout.setSpacing(6)
+        self.rows = QVBoxLayout()
+        self.rows.setSpacing(6)
+        layout.addLayout(self.rows)
+        self.always = QFrame()
+        self.always.setObjectName("AlwaysRow")
+        theme.style(self.always, lambda: (
+            f"#AlwaysRow {{ border: 1px dashed {theme.SEAM}; "
+            f"border-radius: {theme.RADIUS_SMALL}px; }}"))
+        always = QHBoxLayout(self.always)
+        always.setContentsMargins(12, 8, 12, 8)
+        self.always_label = label("", "Muted")
+        always.addWidget(self.always_label, 1)
+        self.always_count = label("", "Muted")
+        always.addWidget(self.always_count)
+        layout.addWidget(self.always)
+
+    def show_chain(self, patterns, names) -> None:
+        """One row per pattern, counting the `names` each gives a game that
+        the rows above it left without one."""
+        for row in self._rows:
+            row.deleteLater()
+        self._rows = []
+        taggers = [naming.tagger_of(name, patterns) for name in names]
+        for index, pattern in enumerate(patterns):
+            row = QFrame()
+            row.setObjectName("SourceRow")
+            theme.style(row, lambda: (
+                f"#SourceRow {{ background: {theme.CARD_BG}; "
+                f"border-radius: {theme.RADIUS_SMALL}px; }}"))
+            line = QHBoxLayout(row)
+            line.setContentsMargins(12, 6, 6, 6)
+            line.setSpacing(10)
+            line.addWidget(label(str(index + 1), "Muted"))
+            name = label(pattern.app)
+            name.setStyleSheet("font-weight: 600;")
+            line.addWidget(name)
+            if pattern.app == OWN_APP:
+                line.addWidget(label(pattern.template, "Muted"))
+            line.addStretch(1)
+            row.count = label(_tags(taggers.count(index)) if names else "", "Muted")
+            line.addWidget(row.count)
+            remove = IconButton("close", f"Stop reading {pattern.app} names", 12, "TEXT_MUTED")
+            remove.clicked.connect(lambda _c=False, i=index: self.removed.emit(i))
+            line.addWidget(remove)
+            self.rows.addWidget(row)
+            self._rows.append(row)
+        self.always_label.setText(("Then built in: " if patterns else "Built in: ") +
+                                  "SteelSeries Moments, GPU Screen Recorder")
+        built_in = taggers.count(naming.BUILT_IN)
+        self.always_count.setText(_tags(built_in) if built_in else "")
+
+
+def _tags(count: int) -> str:
+    return f"tags {fmt.plural(count, 'clip')}"
 
 
 class NameSources(QWidget):
-    """The apps Vertex reads clip names with, tried top to bottom, and adding
-    another one, taught from the clips none of them reads yet.
+    """The apps Vertex reads clip names with, tried top to bottom, each only
+    on the clips the ones above it left without a game, and adding another
+    one, taught from those clips.
 
     `changed` comes when the list changes, `added` when an app joins it, and
     `draft_changed` while one is being taught."""
@@ -415,33 +482,17 @@ class NameSources(QWidget):
     def __init__(self, parent=None):
         super().__init__(parent)
         self._patterns: list[NamePattern] = []
-        self._rows: list[QWidget] = []
         self._names: list[str] = []
+        self._tagged: set[str] = set()
         self._folder = ""
-        self._moved = False
         layout = QVBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
         layout.setSpacing(10)
-        self.hint = label("Tried in this order", "Muted", wrap=True)
-        layout.addWidget(self.hint)
-        self.rows_host = QWidget()
-        self.rows = QVBoxLayout(self.rows_host)
-        self.rows.setContentsMargins(0, 0, 0, 0)
-        self.rows.setSpacing(6)
-        layout.addWidget(self.rows_host)
-        self.always = QFrame()
-        self.always.setObjectName("AlwaysRow")
-        theme.style(self.always, lambda: (
-            f"#AlwaysRow {{ border: 1px dashed {theme.SEAM}; "
-            f"border-radius: {theme.RADIUS_SMALL}px; }}"))
-        always = QHBoxLayout(self.always)
-        always.setContentsMargins(12, 8, 12, 8)
-        always.addWidget(label("Built in: SteelSeries Moments, GPU Screen Recorder", "Muted"), 1)
-        self.always_count = label("", "Muted")
-        always.addWidget(self.always_count)
-        layout.addWidget(self.always)
+        self.chain = SourceChain()
+        self.chain.removed.connect(self._remove)
+        layout.addWidget(self.chain)
         bar = QHBoxLayout()
-        self.add_button = button("Add another app", icon="plus", on_click=self.start_adding)
+        self.add_button = button("Add an app", icon="plus", on_click=self.start_adding)
         bar.addWidget(self.add_button)
         bar.addStretch(1)
         self.status = label("")
@@ -452,7 +503,7 @@ class NameSources(QWidget):
         adding = QVBoxLayout(self.adding)
         adding.setContentsMargins(0, 8, 0, 0)
         adding.setSpacing(12)
-        self.adding_title = label("", "Subheading")
+        self.adding_title = label("", "Subheading", wrap=True)
         adding.addWidget(self.adding_title)
         self.teacher = NameTeacher()
         self.teacher.changed.connect(self._draft_changed)
@@ -466,7 +517,6 @@ class NameSources(QWidget):
         adding.addLayout(done)
         self.adding.hide()
         layout.addWidget(self.adding)
-        self._build_rows()
         self._refresh()
 
     # --- What it holds ----------------------------------------------------------
@@ -476,20 +526,17 @@ class NameSources(QWidget):
 
     def set_patterns(self, patterns) -> None:
         self._patterns = list(patterns)
-        self._build_rows()
         self._refresh()
 
-    def set_names(self, names, folder: str = "") -> None:
-        """The user's own clip names (in `folder`), to count and teach from."""
-        self._names, self._folder = sorted(names), folder
+    def set_names(self, names, folder: str = "", tagged=()) -> None:
+        """The user's own clip names (in `folder`), to count and teach from;
+        those in `tagged` have a game already."""
+        self._names, self._folder, self._tagged = sorted(names), folder, set(tagged)
         self._refresh()
-        if not self._patterns and self.unread() and self.adding.isHidden():
-            self.start_adding()           # nothing to show yet but what to teach
 
-    def unread(self) -> list[str]:
-        """The names none of the apps (nor what Vertex always knows) reads."""
-        return [name for name in self._names
-                if naming.reader_of(name, self._patterns) is None]
+    def left(self) -> list[str]:
+        """The clips no app in the list gives a game, that have none yet."""
+        return left_untagged(self._names, self._patterns, self._tagged)
 
     def draft(self) -> NamePattern | None:
         """The app being added, as taught so far."""
@@ -502,29 +549,26 @@ class NameSources(QWidget):
         self.teacher.leave_out({p.app for p in self._patterns if p.app != OWN_APP})
         self.adding.show()
         self.add_button.hide()
-        self._teach_from()
+        self._refresh()
         self.draft_changed.emit()
 
     def stop_adding(self) -> None:
         self.adding.hide()
         self.add_button.show()
+        self._refresh()
         self.draft_changed.emit()
 
     def _add(self) -> None:
         pattern = self.teacher.pattern()
         if pattern is None:
             return
-        self._patterns = [p for p in self._patterns if not _same(pattern, p)] + [pattern]
+        self._patterns = [p for p in self._patterns if not same_app(pattern, p)] + [pattern]
         self.stop_adding()
-        self._build_rows()
-        self._refresh()
         self.changed.emit()
         self.added.emit()
 
-    def _remove(self, row: QWidget) -> None:
-        index = self._rows.index(row)
+    def _remove(self, index: int) -> None:
         del self._patterns[index]
-        self._build_rows()
         self._refresh()
         self.changed.emit()
 
@@ -532,91 +576,34 @@ class NameSources(QWidget):
         self.add_to_list.setEnabled(self.teacher.pattern() is not None)
         self.draft_changed.emit()
 
-    def _teach_from(self) -> None:
-        """The clips nothing reads are the ones to teach from; once every clip
-        is read, any of them."""
-        self.teacher.set_names(self.unread() or self._names, self._folder)
-
-    # --- Order --------------------------------------------------------------------
-
-    def _drag(self, row: QWidget, y: int) -> None:
-        """Move the dragged row to where the pointer is."""
-        index = self._rows.index(row)
-        target = index
-        for other, widget in enumerate(self._rows):
-            middle = widget.mapToGlobal(widget.rect().center()).y()
-            if other < index and y < middle:
-                target = min(target, other)
-            elif other > index and y > middle:
-                target = other
-        if target == index:
-            return
-        self._rows.insert(target, self._rows.pop(index))
-        self._patterns.insert(target, self._patterns.pop(index))
-        self.rows.removeWidget(row)
-        self.rows.insertWidget(target, row)
-        self._moved = True
-
-    def _dropped(self) -> None:
-        if self._moved:
-            self._moved = False
-            self._refresh()
-            self.changed.emit()
-
     # --- Showing it ---------------------------------------------------------------
 
-    def _build_rows(self) -> None:
-        for row in self._rows:
-            row.deleteLater()
-        self._rows = []
-        for pattern in self._patterns:
-            row = QFrame()
-            row.setObjectName("SourceRow")
-            theme.style(row, lambda: (
-                f"#SourceRow {{ background: {theme.CARD_BG}; "
-                f"border-radius: {theme.RADIUS_SMALL}px; }}"))
-            line = QHBoxLayout(row)
-            line.setContentsMargins(10, 6, 6, 6)
-            line.setSpacing(10)
-            line.addWidget(_Grip(self, row))
-            name = label(pattern.app)
-            name.setStyleSheet("font-weight: 600;")
-            line.addWidget(name)
-            if pattern.app == OWN_APP:
-                line.addWidget(label(pattern.template, "Muted"))
-            line.addStretch(1)
-            row.count = label("", "Muted")
-            line.addWidget(row.count)
-            remove = IconButton("close", f"Stop reading {pattern.app} names", 12, "TEXT_MUTED")
-            remove.clicked.connect(lambda _c=False, r=row: self._remove(r))
-            line.addWidget(remove)
-            self.rows.addWidget(row)
-            self._rows.append(row)
-        self.rows_host.setVisible(bool(self._rows))
-        another = "Add another app" if self._rows else "Add an app"
-        self.adding_title.setText(another)
-        self.add_button.setText(another)
-        self.hint.setVisible(len(self._rows) > 1)
-
     def _refresh(self) -> None:
-        readers = [naming.reader_of(name, self._patterns) for name in self._names]
-        # A row's count only says something while the clips are shared out:
-        # one row reading them all is what the line under the list says.
-        def count_of(count: int) -> str:
-            return f"reads {fmt.plural(count, 'clip')}" if 0 < count < len(self._names) else ""
-        for index, row in enumerate(self._rows):
-            row.count.setText(count_of(readers.count(index)))
-        self.always_count.setText(count_of(readers.count(naming.BUILT_IN)))
-        unread = readers.count(None)
+        self.chain.show_chain(self._patterns, self._names)
+        left = self.left()
+        self.add_button.setText(f"Add an app for the {fmt.plural(len(left), 'clip')} left"
+                                if left and self._patterns else "Add an app")
+        self.adding_title.setText(ask_for_app(len(left), bool(self._patterns)))
         if not self._names:
             self.status.setText("")
-        elif unread:
-            self.status.setText(f"{unread} of {fmt.plural(len(self._names), 'clip')} "
-                                f"aren't read yet")
+        elif left:
+            self.status.setText(f"{len(left)} of {fmt.plural(len(self._names), 'clip')} "
+                                f"{'has' if len(left) == 1 else 'have'} no game")
             theme.style(self.status, lambda: f"color: {theme.WARN};")
         else:
-            self.status.setText(f"Vertex reads all {fmt.plural(len(self._names), 'clip')}")
+            self.status.setText("Every clip has a game")
             theme.style(self.status, lambda: f"color: {theme.TEXT_MUTED};")
         if not self.adding.isHidden():
-            self._teach_from()
+            # The clips left are the ones to teach from; with none left, any.
+            self.teacher.set_names(left or self._names, self._folder)
         self.add_to_list.setEnabled(self.teacher.pattern() is not None)
+
+
+def ask_for_app(left: int, more: bool) -> str:
+    """The question asking for the next app, `left` clips having no game."""
+    if not more:
+        return "Which app recorded most of your clips?"
+    if not left:
+        return "Add another app"
+    return f"{fmt.plural(left, 'clip')} {'is' if left == 1 else 'are'} left. " \
+           f"Which app recorded {'it' if left == 1 else 'these'}?"

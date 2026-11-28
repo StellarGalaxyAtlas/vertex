@@ -84,7 +84,8 @@ account.
 - All your clips, with previews.
 - Filter by game, person or favorites. Search, tag and rename.
 - Select several clips to tag, favorite, export or delete them at once.
-- Right-click a game to rename it. Its clips and new clips get the new name.
+- Right-click a game to rename it. Its clips and new clips get the new name
+  (Settings › Import and setup lists these).
 
 ## Editor and export
 
@@ -138,9 +139,13 @@ account.
 - Nine color schemes.
 - Import from Moments or Medal, with a folder per game. Untick folders to
   leave them out.
-- Game and date from clip names: pick the app that made them (Medal,
-  ShadowPlay, Xbox Game Bar, OBS and more), or teach Vertex your own names.
-  Vertex shows what re-reading the names would change before applying it.
+- Game and date from clip names: pick the app that made most of them (Medal,
+  ShadowPlay, Xbox Game Bar, OBS and more) or teach Vertex your own names,
+  then another app for the clips left. Each app only tags what the ones
+  before it left without a game. Vertex shows what re-reading the names
+  would change before applying it.
+- Game names: tag a game another way ("Heroes of the Storm (Retail)" →
+  "Heroes of the Storm"), on the clips you have and on new ones.
 - Backups: one file with your settings and library (not the clips). One a
   day, the last five kept. Restore everything or pick single settings.
 

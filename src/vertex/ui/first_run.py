@@ -29,7 +29,15 @@ from vertex.library.database import DB_NAME, Library
 from vertex.recorder import backend, gsr, notifier
 from vertex.ui import icons, theme, workers
 from vertex.ui.dialogs.importing import FolderList
-from vertex.ui.name_teacher import NameSources
+from vertex.ui.name_teacher import (
+    ORDER_NOTE,
+    OWN_APP,
+    NameTeacher,
+    SourceChain,
+    ask_for_app,
+    left_untagged,
+    same_app,
+)
 from vertex.ui.settings.clip_choices import RECORDING_HINT, ClipChoices, ClipSize
 from vertex.ui.settings.tracks import NOTE as TRACKS_NOTE
 from vertex.ui.settings.tracks import TrackTable
@@ -738,20 +746,38 @@ class FirstRunView(QWidget):
     # --- Step 5: tags -------------------------------------------------------------
 
     def _tags(self) -> QWidget:
+        """Tagging by file name, one question a screen: the app that recorded
+        most clips, then one for the clips left without a game, for as long
+        as there are some, then a check of the games read."""
         self.tags_note = label("", "Muted", wrap=True)
         self.tags_note.hide()
         self.tags_status = label("", "Muted", wrap=True)
-        self.names = Section("Clip file names",
-                             "Add the app that recorded your clips if a game is missing below.")
-        self._names_shown: list[str] = []
-        self.sources = NameSources()
-        self.sources.set_patterns(self.config.patterns())
-        self.names.add(self.sources)
-        self.names.hide()
-        self._teach_timer = QTimer(self, singleShot=True, interval=300)
-        self._teach_timer.timeout.connect(self._plan_tags)
-        self.sources.changed.connect(self._teach_timer.start)
-        self.sources.draft_changed.connect(self._teach_timer.start)
+        self._chain: list = list(self.config.patterns())
+        # Each screen gone past, to go back to: (asking, chain, app picked).
+        self._tag_screens: list[tuple[bool, list, object]] = []
+        self._asking = False
+        self._left: list[str] = []
+
+        self.ask = Section()
+        self.ask_title = label("", "Subheading", wrap=True)
+        self.ask.body.addWidget(self.ask_title)
+        self.ask_note = label("", "Muted", wrap=True)
+        self.ask.body.addWidget(self.ask_note)
+        self.teacher = NameTeacher()
+        self.teacher.changed.connect(self._refresh_buttons)
+        self.ask.add(self.teacher)
+        self.ask.hide()
+
+        self.chain_section = Section("Read in this order", ORDER_NOTE)
+        self.chain = SourceChain()
+        self.chain.removed.connect(self._drop_app)
+        self.chain_section.add(self.chain)
+        self.add_app = button("", icon="plus", on_click=self._ask_more)
+        add_row = QHBoxLayout()
+        add_row.addWidget(self.add_app)
+        add_row.addStretch(1)
+        self.chain_section.body.addLayout(add_row)
+        self.chain_section.hide()
         self.games = Section("Games found in file names")
         self.games_host = QWidget()
         self.games_grid = QGridLayout(self.games_host)
@@ -766,8 +792,15 @@ class FirstRunView(QWidget):
         self.stray_game = QLineEdit()
         self.others.add(self.stray_game)
         self.game_fields: dict[str, QLineEdit] = {}
-        return self._column(self.tags_note, self.tags_status, self.names, self.games,
-                            self.others)
+        return self._column(self.tags_note, self.tags_status, self.ask, self.chain_section,
+                            self.games, self.others)
+
+    def _start_tags(self) -> None:
+        """Into the step from the one before: read the clips, then ask for an
+        app if some have no game."""
+        self._tag_screens = []
+        self._asking = None
+        self._plan_tags()
 
     def _plan_tags(self) -> None:
         self._tag_token += 1
@@ -778,8 +811,8 @@ class FirstRunView(QWidget):
         self.tags_note.setVisible(bool(self._copy_note))
         self.tags_status.setText("Reading your clips…")
         self.tags_status.show()
-        self.games.hide()
-        self.others.hide()
+        for part in (self.ask, self.chain_section, self.games, self.others):
+            part.hide()
         self._refresh_buttons()
         plan = self._planner(folder)
 
@@ -805,7 +838,7 @@ class FirstRunView(QWidget):
         else:
             snapshot = None
             data_dir = self.config.resolved_data_dir()
-        patterns, names = self._patterns(), dict(self.config.game_names)
+        patterns, names = list(self._chain), dict(self.config.game_names)
 
         def plan():
             known, tagged = snapshot if snapshot is not None else library_snapshot(data_dir)
@@ -813,21 +846,51 @@ class FirstRunView(QWidget):
 
         return plan
 
-    def _patterns(self) -> list:
-        """The patterns the clips are read with: the list, then the app being
-        added, so what was taught counts even before it is added."""
-        draft = self.sources.draft()
-        return self.sources.patterns() + ([draft] if draft is not None else [])
-
     def _show_tags(self, plan: importing.ImportPlan) -> None:
         self.tag_plan = plan
-        names = [n for names in plan.games.values() for n in names] + plan.strays + \
-            plan.already
-        if set(names) != set(self._names_shown):
-            self._names_shown = names
-            self.sources.set_names(names, plan.folder)
-        # Shown while there are names to teach, and kept once teaching began.
-        self.names.setVisible(bool(plan.strays) or bool(self._patterns()))
+        self._left = list(plan.strays)
+        if self._asking is None:              # just come in: ask while clips are left
+            self._asking = bool(self._left)
+            if self._asking:
+                self.teacher.set_pattern(None)
+        if self._asking:
+            self._show_ask()
+        else:
+            self._show_check(plan)
+        self._refresh_buttons()
+
+    def _show_ask(self) -> None:
+        """Ask which app recorded the clips left without a game."""
+        self._show_heading("Tag your clips", "Vertex reads games and dates from file names, "
+                                             "one app at a time.")
+        self.tags_status.hide()
+        for part in (self.chain_section, self.games, self.others):
+            part.hide()
+        read = bool(self.tag_plan and self.tag_plan.games)
+        self.ask_title.setText(ask_for_app(len(self._left), bool(self._chain) or read))
+        these = "it" if len(self._left) == 1 else "these"
+        if self._chain:
+            apps = fmt.oxford([pattern.app for pattern in self._chain])
+            self.ask_note.setText(f"{apps} left {these} without a game. The app you pick only "
+                                  f"tags {these}.")
+        elif read:
+            self.ask_note.setText(f"Vertex read a game from the other clips' names. The app "
+                                  f"you pick only tags {these}.")
+        else:
+            self.ask_note.setText("Pick one now. If it leaves clips without a game, you can "
+                                  "pick another for those next.")
+        self.teacher.leave_out({p.app for p in self._chain if p.app != OWN_APP})
+        self.teacher.set_names(self._left, self.tag_plan.folder if self.tag_plan else "")
+        self.ask.show()
+
+    def _show_check(self, plan: importing.ImportPlan) -> None:
+        self._show_heading("Check the tags", "Change a game's name before it's saved.")
+        self.ask.hide()
+        names = [n for names in plan.games.values() for n in names] + plan.strays
+        self.chain.show_chain(self._chain, names)
+        self.chain_section.setVisible(bool(self._chain))
+        self.add_app.setText(f"Add an app for the {fmt.plural(len(plan.strays), 'clip')} left")
+        self.add_app.setVisible(bool(plan.strays))
         while self.games_grid.count():
             item = self.games_grid.takeAt(0)
             if item.widget() is not None:
@@ -858,7 +921,56 @@ class FirstRunView(QWidget):
             status = f"{len(plan.already)} clips already have a game and keep it."
         self.tags_status.setText(status)
         self.tags_status.setVisible(bool(status))
+
+    def _show_heading(self, title: str, intro: str) -> None:
+        if self.current() == "tags":
+            self.heading.setText(title)
+            self.intro.setText(intro)
+
+    # Going through the questions: forward from `_go`, back from `_back`.
+
+    def _answered(self) -> None:
+        """Continue on a question: the app picked joins the list, and the next
+        question asks about what it left, or with none left, the check."""
+        picked = self.teacher.pattern()
+        self._tag_screens.append((True, list(self._chain), picked))
+        tagged = False
+        if picked is not None:
+            self._chain = [p for p in self._chain if not same_app(picked, p)] + [picked]
+            left = left_untagged(self._left, [picked])
+            tagged, self._left = len(left) < len(self._left), left
+        # Asked again only after an app that tagged some: picking one that
+        # tags none says there is no more to know.
+        if tagged and self._left:
+            self.teacher.set_pattern(None)
+            self._show_ask()
+            self._refresh_buttons()
+            return
+        self._asking = False
+        self._plan_tags()
+
+    def _ask_more(self) -> None:
+        """From the check: ask about the clips left."""
+        self._tag_screens.append((False, list(self._chain), None))
+        self._asking = True
+        self.teacher.set_pattern(None)
+        self._show_ask()
         self._refresh_buttons()
+
+    def _back_in_tags(self) -> bool:
+        """Back one screen within the step; False when it was the first."""
+        if not self._tag_screens:
+            return False
+        asking, chain, picked = self._tag_screens.pop()
+        self._chain, self._asking = chain, asking
+        if asking:
+            self.teacher.set_pattern(picked)
+        self._plan_tags()
+        return True
+
+    def _drop_app(self, index: int) -> None:
+        del self._chain[index]
+        self._plan_tags()
 
     def _confirmed_tags(self) -> tuple[dict[str, str], dict[str, float]]:
         plan = self.tag_plan
@@ -900,7 +1012,7 @@ class FirstRunView(QWidget):
             if self._bringing_clips() and self.source.value():
                 self._scan()
         elif key == "tags":
-            self._plan_tags()
+            self._start_tags()
         self._refresh_buttons()
 
     def _refresh_buttons(self) -> None:
@@ -918,11 +1030,15 @@ class FirstRunView(QWidget):
             ready = ready and self._library_ready()
         elif key == "tags":
             ready = self.tag_plan is not None
+            if self._asking:
+                self.next_button.setText("Continue" if self.teacher.pattern() else "Skip")
         self.next_button.setEnabled(ready)
 
     def _go(self, delta: int) -> None:
         key, order = self.current(), self.steps
         if delta < 0:
+            if key == "tags" and self._back_in_tags():
+                return
             self._show(order[max(0, order.index(key) - 1)])
             return
         if key == "folders" and not self.clip_path.value():
@@ -937,6 +1053,10 @@ class FirstRunView(QWidget):
             if self._bringing_clips() and self.copy_in.isChecked() and self.copy_plan.files:
                 self._start_copy()
                 return
+        if key == "tags" and self._asking:
+            if self.tag_plan is not None:
+                self._answered()
+            return
         if key == order[-1]:
             self._finish()
             return
@@ -962,7 +1082,7 @@ class FirstRunView(QWidget):
         config.recorder.autostart = self.rec_autostart.isChecked()
         tagging = "tags" in self.steps
         if tagging:
-            config.name_patterns = [p.to_dict() for p in self._patterns()]
+            config.name_patterns = [p.to_dict() for p in self._chain]
         games, dates = self._confirmed_tags() if tagging else ({}, {})
         sonar = self.context.sonar is not None
         if sonar:

@@ -101,27 +101,30 @@ def taught_patterns() -> list[NamePattern]:
     return list(_taught)
 
 
-def _read(name: str, patterns) -> Reading | None:
+def _read(name: str, patterns, part: str) -> Reading | None:
+    """The reading of the first of `patterns` that reads `part` ("game" or
+    "when") from `name`: an app only fills in what the ones before it left."""
     for pattern in _taught if patterns is None else patterns:
         reading = pattern.read(name)
-        if reading is not None:
+        if reading is not None and getattr(reading, part):
             return reading
     return None
 
 
-# reader_of: a name only the conventions above read (Moments' names, the
-# date stamp GPU Screen Recorder and Moments write).
+# tagger_of: a name only a convention Vertex always knows (Moments' names)
+# reads a game from.
 BUILT_IN = -1
 
 
-def reader_of(name: str, patterns) -> int | None:
-    """Which of `patterns` reads `name` first (its index), BUILT_IN when only
-    a convention Vertex always knows does, or None when nothing does."""
+def tagger_of(name: str, patterns) -> int | None:
+    """Which of `patterns` tags `name` with a game: the first that reads one
+    from it (its index), BUILT_IN when only Moments' naming does, or None
+    when nothing does."""
     for index, pattern in enumerate(patterns):
-        if pattern.read(name) is not None:
+        reading = pattern.read(name)
+        if reading is not None and reading.game:
             return index
-    stem = os.path.splitext(name)[0]
-    if MOMENTS_FILENAME.match(stem) or CLIP_TIMESTAMP.search(stem):
+    if MOMENTS_FILENAME.match(os.path.splitext(name)[0]):
         return BUILT_IN
     return None
 
@@ -138,8 +141,8 @@ def game_from_filename(name: str, patterns=None) -> str:
     are left for the library (or Sonar's Game channel) to tag instead.
     `patterns` are tried first (by default the ones taught).
     """
-    reading = _read(name, patterns)
-    if reading is not None and reading.game:
+    reading = _read(name, patterns, "game")
+    if reading is not None:
         return _tag(reading.game)
     stem = os.path.splitext(name)[0]
     match = MOMENTS_FILENAME.match(stem)
@@ -154,8 +157,8 @@ def recorded_at(name: str, patterns=None) -> float:
     Read as local time, the clock the recorder wrote it by. The parts go
     through `datetime`, so an impossible date can't come back as a timestamp.
     """
-    reading = _read(name, patterns)
-    if reading is not None and reading.when:
+    reading = _read(name, patterns, "when")
+    if reading is not None:
         return reading.when
     match = CLIP_TIMESTAMP.search(os.path.splitext(name)[0])
     if not match:
