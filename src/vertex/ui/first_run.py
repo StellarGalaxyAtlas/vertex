@@ -870,7 +870,7 @@ class FirstRunView(QWidget):
         self.ask_title.setText(ask_for_app(len(self._left), bool(self._chain) or read))
         these = "it" if len(self._left) == 1 else "these"
         if self._chain:
-            apps = fmt.oxford([pattern.app for pattern in self._chain])
+            apps = fmt.oxford([APP_NAME] + [pattern.app for pattern in self._chain])
             self.ask_note.setText(f"{apps} left {these} without a game. The app you pick only "
                                   f"tags {these}.")
         elif read:
@@ -887,8 +887,8 @@ class FirstRunView(QWidget):
         self._show_heading("Check the tags", "Change a game's name before it's saved.")
         self.ask.hide()
         names = [n for names in plan.games.values() for n in names] + plan.strays
-        self.chain.show_chain(self._chain, names)
-        self.chain_section.setVisible(bool(self._chain))
+        self.chain.show_chain(self._chain, names + plan.already, plan.already)
+        self.chain_section.setVisible(bool(self._chain or plan.strays))
         self.add_app.setText(f"Add an app for the {fmt.plural(len(plan.strays), 'clip')} left")
         self.add_app.setVisible(bool(plan.strays))
         while self.games_grid.count():

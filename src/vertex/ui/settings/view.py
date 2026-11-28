@@ -443,8 +443,8 @@ class SettingsView(QWidget):
         copy_section.add(button("Import clips…", on_click=self._copy_clips))
         setup = Section("Run setup again", "Starts with your current settings")
         setup.add(button("Run setup again…", on_click=self.setup_requested.emit))
-        names = Section("Clip file names", "Vertex reads the game and date from file names, "
-                                           "with the apps below. " + ORDER_NOTE)
+        names = Section("Clip file names", "Games and dates are read from clip names. " +
+                                           ORDER_NOTE)
         self.sources = NameSources()
         self.sources.changed.connect(self._save_names)
         self.sources.added.connect(self._app_added)

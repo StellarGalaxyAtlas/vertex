@@ -1387,8 +1387,9 @@ def test_first_run_tags_clips_already_in_the_clips_folder(qapp, tmp_path, fake_a
     # Medal leaves one: asked about next, on its own.
     assert view.ask_title.text() == "1 clip is left. Which app recorded it?"
     assert view.teacher.names == ["clip_final_edit.mp4"]
-    assert "Medal" not in [app for app, choice in view.teacher.app_buttons.items()
-                           if not choice.isHidden()]
+    offered = [app for app, choice in view.teacher.app_buttons.items() if not choice.isHidden()]
+    # Medal is in the list; Moments' and GPU Screen Recorder's names are Vertex's own.
+    assert not {"Medal", "SteelSeries Moments", "GPU Screen Recorder"} & set(offered)
     view._go(-1)                                       # back: Medal picked again
     assert wait_until(qapp, lambda: view.tag_plan is not None)
     assert view.ask_title.text() == "Which app recorded most of your clips?"
@@ -2305,7 +2306,6 @@ def test_first_run_learns_medal_names_and_reads_them(qapp, tmp_path, fake_audio)
 def test_name_sources_number_the_apps_and_teach_from_the_clips_left(qapp):
     from vertex.core.name_patterns import PRESETS
     from vertex.ui.name_teacher import NameSources
-    from vertex.ui.widgets import IconButton
 
     def preset(app):
         return next(p.pattern for p in PRESETS if p.app.startswith(app))
@@ -2321,8 +2321,9 @@ def test_name_sources_number_the_apps_and_teach_from_the_clips_left(qapp):
     sources.set_names(names, tagged=["Replay_2026-03-28_05-28-25.mp4"])
     assert sources.adding.isHidden()
     assert sources.chain._rows[0].count.text() == "tags 2 clips"
-    assert sources.chain.always_label.text().startswith("Then built in")
-    assert sources.chain.always_count.text() == "tags 1 clip"
+    # Vertex comes first: its own names, and the clips it tagged recording them.
+    assert sources.chain.vertex.count.text() == "tags 2 clips"
+    assert sources.chain.vertex.remove.isHidden()
     assert sources.status.text() == "2 of 6 clips have no game"
     assert sources.add_button.text() == "Add an app for the 2 clips left"
     # Adding the next app teaches from what's left, and asks about those.
@@ -2338,7 +2339,7 @@ def test_name_sources_number_the_apps_and_teach_from_the_clips_left(qapp):
     assert [row.count.text() for row in sources.chain._rows] == ["tags 2 clips", "tags 1 clip"]
     assert sources.left() == ["clip_final_edit.mp4"]
     # Removed, its clips are left again.
-    sources.chain._rows[1].findChild(IconButton).click()
+    sources.chain._rows[1].remove.click()
     assert [p.app for p in sources.patterns()] == ["Medal"] and len(changed) == 2
     assert sources.status.text() == "2 of 6 clips have no game"
     sources.deleteLater()

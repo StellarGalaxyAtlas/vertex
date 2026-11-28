@@ -20,7 +20,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from vertex import fmt
+from vertex import APP_NAME, fmt
 from vertex.core import naming
 from vertex.core.name_patterns import (
     PRESETS,
@@ -39,6 +39,8 @@ OWN_APP = "Your clips"
 MARK_LABELS = {"game": "Game", "date": "Date", "time": "Time", "datetime": "Date and time",
                "skip": "Ignore"}
 PREVIEW_ROWS = 6
+# Apps whose names are Vertex's own: read before any app, never picked.
+READ_BY_VERTEX = {preset.app for preset in PRESETS if naming.own_name(preset.sample)}
 
 
 def _restyle(widget: QWidget) -> None:
@@ -174,7 +176,7 @@ class NameTeacher(QWidget):
     def leave_out(self, apps) -> None:
         """Hide the buttons of apps that are taught already."""
         for app, choice in self.app_buttons.items():
-            choice.setVisible(app not in apps)
+            choice.setVisible(app not in apps and app not in READ_BY_VERTEX)
 
     def pattern(self) -> NamePattern | None:
         """The pattern as it stands, or None if there isn't one (yet)."""
@@ -386,7 +388,7 @@ def same_app(one: NamePattern, other: NamePattern) -> bool:
 
 
 # What the order of the apps means, said wherever they are listed.
-ORDER_NOTE = "One after the other: each app only tags the clips the ones before it left " \
+ORDER_NOTE = "Read top to bottom: each one only tags the clips the ones above it left " \
              "without a game."
 
 
@@ -399,9 +401,10 @@ def left_untagged(names, patterns, tagged=()) -> list[str]:
 
 
 class SourceChain(QWidget):
-    """The apps Vertex reads clip names with, numbered in the order they are
-    tried, each with how many clips it tags, then the conventions Vertex
-    always knows. `removed` carries the index of a row taken out."""
+    """What tags clips by their names, numbered in the order it is tried:
+    Vertex first (its own names, and the clips it tagged as it recorded
+    them), then the apps, each with how many clips it tags. `removed`
+    carries the index of an app taken out."""
 
     removed = Signal(int)
 
@@ -411,56 +414,58 @@ class SourceChain(QWidget):
         layout = QVBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
         layout.setSpacing(6)
+        self.vertex = self._row(1, APP_NAME, "its own clips, and SteelSeries Moments names")
+        self.vertex.remove.hide()
+        layout.addWidget(self.vertex)
         self.rows = QVBoxLayout()
         self.rows.setSpacing(6)
         layout.addLayout(self.rows)
-        self.always = QFrame()
-        self.always.setObjectName("AlwaysRow")
-        theme.style(self.always, lambda: (
-            f"#AlwaysRow {{ border: 1px dashed {theme.SEAM}; "
-            f"border-radius: {theme.RADIUS_SMALL}px; }}"))
-        always = QHBoxLayout(self.always)
-        always.setContentsMargins(12, 8, 12, 8)
-        self.always_label = label("", "Muted")
-        always.addWidget(self.always_label, 1)
-        self.always_count = label("", "Muted")
-        always.addWidget(self.always_count)
-        layout.addWidget(self.always)
 
-    def show_chain(self, patterns, names) -> None:
-        """One row per pattern, counting the `names` each gives a game that
-        the rows above it left without one."""
+    @staticmethod
+    def _row(number: int, app: str, detail: str = "") -> QFrame:
+        row = QFrame()
+        row.setObjectName("SourceRow")
+        theme.style(row, lambda: (
+            f"#SourceRow {{ background: {theme.CARD_BG}; "
+            f"border-radius: {theme.RADIUS_SMALL}px; }}"))
+        row.line = QHBoxLayout(row)
+        row.line.setContentsMargins(12, 6, 6, 6)
+        row.line.setSpacing(10)
+        row.line.addWidget(label(str(number), "Muted"))
+        name = label(app)
+        name.setStyleSheet("font-weight: 600;")
+        row.line.addWidget(name)
+        if detail:
+            row.line.addWidget(label(detail, "Muted"))
+        row.line.addStretch(1)
+        row.count = label("", "Muted")
+        row.line.addWidget(row.count)
+        row.remove = IconButton("close", f"Stop reading {app} names", 12, "TEXT_MUTED")
+        # Hidden on Vertex's row, which keeps the room so the rows line up.
+        policy = row.remove.sizePolicy()
+        policy.setRetainSizeWhenHidden(True)
+        row.remove.setSizePolicy(policy)
+        row.line.addWidget(row.remove)
+        return row
+
+    def show_chain(self, patterns, names, tagged=()) -> None:
+        """Count the `names` each row gives a game that the rows above it
+        left without one; those in `tagged` have one from Vertex already."""
         for row in self._rows:
             row.deleteLater()
         self._rows = []
+        tagged = set(tagged)
         taggers = [naming.tagger_of(name, patterns) for name in names]
+        mine = sum(1 for name, tagger in zip(names, taggers, strict=True)
+                   if tagger == naming.BUILT_IN or (tagger is None and name in tagged))
+        self.vertex.count.setText(_tags(mine) if names else "")
         for index, pattern in enumerate(patterns):
-            row = QFrame()
-            row.setObjectName("SourceRow")
-            theme.style(row, lambda: (
-                f"#SourceRow {{ background: {theme.CARD_BG}; "
-                f"border-radius: {theme.RADIUS_SMALL}px; }}"))
-            line = QHBoxLayout(row)
-            line.setContentsMargins(12, 6, 6, 6)
-            line.setSpacing(10)
-            line.addWidget(label(str(index + 1), "Muted"))
-            name = label(pattern.app)
-            name.setStyleSheet("font-weight: 600;")
-            line.addWidget(name)
-            if pattern.app == OWN_APP:
-                line.addWidget(label(pattern.template, "Muted"))
-            line.addStretch(1)
-            row.count = label(_tags(taggers.count(index)) if names else "", "Muted")
-            line.addWidget(row.count)
-            remove = IconButton("close", f"Stop reading {pattern.app} names", 12, "TEXT_MUTED")
-            remove.clicked.connect(lambda _c=False, i=index: self.removed.emit(i))
-            line.addWidget(remove)
+            row = self._row(index + 2, pattern.app,
+                            pattern.template if pattern.app == OWN_APP else "")
+            row.count.setText(_tags(taggers.count(index)) if names else "")
+            row.remove.clicked.connect(lambda _c=False, i=index: self.removed.emit(i))
             self.rows.addWidget(row)
             self._rows.append(row)
-        self.always_label.setText(("Then built in: " if patterns else "Built in: ") +
-                                  "SteelSeries Moments, GPU Screen Recorder")
-        built_in = taggers.count(naming.BUILT_IN)
-        self.always_count.setText(_tags(built_in) if built_in else "")
 
 
 def _tags(count: int) -> str:
@@ -579,7 +584,7 @@ class NameSources(QWidget):
     # --- Showing it ---------------------------------------------------------------
 
     def _refresh(self) -> None:
-        self.chain.show_chain(self._patterns, self._names)
+        self.chain.show_chain(self._patterns, self._names, self._tagged)
         left = self.left()
         self.add_button.setText(f"Add an app for the {fmt.plural(len(left), 'clip')} left"
                                 if left and self._patterns else "Add an app")

@@ -148,6 +148,12 @@ def test_the_first_pattern_that_reads_a_game_tags_the_clip():
     assert naming.tagger_of(name, [obs, mine]) == 1
     assert naming.game_from_filename(name, [obs, mine]) == "Valorant"
     assert naming.recorded_at(name, [obs, mine]) == obs.read(name).when
+    # Vertex's own names come before any app's, even one that reads them.
+    loose = NamePattern("Your clips", "{game}__{skip}")
+    assert naming.tagger_of("THE-FINALS__2024-06-16__19-45-23.mp4", [loose]) == naming.BUILT_IN
+    assert naming.game_from_filename("THE-FINALS__2024-06-16__19-45-23.mp4", [loose]) == \
+        "THE FINALS"
+    assert naming.game_from_filename("Replay_2026-03-28_05-28-25.mp4", [loose]) == ""
 
 
 def test_a_game_ending_in_a_number_keeps_it_when_a_date_follows_straight_on():

@@ -21,8 +21,9 @@ the Storm"). Built on the branch; John to try it.
 **Tag by file name one app at a time**
 Setup asks for the app that recorded most clips, then for another one for
 the clips left, one screen each, then shows the games to check. Settings
-lists the apps numbered, in that order. Each app only tags the clips the
-ones before it left without a game, own names included. Built on the same
+lists them numbered, Vertex first (its own names and the clips it tagged
+recording them), then the apps in that order. Each only tags the clips the
+ones above it left without a game, own names included. Built on the same
 branch; John to try it.
 
 **87.**

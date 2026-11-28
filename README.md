@@ -141,8 +141,8 @@ account.
   leave them out.
 - Game and date from clip names: pick the app that made most of them (Medal,
   ShadowPlay, Xbox Game Bar, OBS and more) or teach Vertex your own names,
-  then another app for the clips left. Each app only tags what the ones
-  before it left without a game. Vertex shows what re-reading the names
+  then another app for the clips left. Vertex's own names come first, and
+  each app only tags what the ones before it left without a game. Vertex shows what re-reading the names
   would change before applying it.
 - Game names: tag a game another way ("Heroes of the Storm (Retail)" →
   "Heroes of the Storm"), on the clips you have and on new ones.
