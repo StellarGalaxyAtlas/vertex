@@ -9,18 +9,6 @@ and bugs get the next free number: 91.
 
 ### Next
 
-**89.**
-**Editor mutes and volumes that don't hold**
-A seek (a click on the timeline, the arrow keys, play from the end) undid
-every mute and volume change made since the clip opened. Fixed on the
-branch; John to try it.
-
-**90.**
-**Laggy seeking in the editor**
-Clicking or dragging on the timeline froze the editor: each mouse move
-waited for mpv to finish decoding up to the last seek. Fixed on the same
-branch; John to try it.
-
 **87.**
 **Wait for OBS when it isn't ready**
 Right after OBS starts, or after it was closed and Vertex starts it again, OBS
