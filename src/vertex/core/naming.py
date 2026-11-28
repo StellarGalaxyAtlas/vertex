@@ -101,28 +101,45 @@ def taught_patterns() -> list[NamePattern]:
     return list(_taught)
 
 
-def _read(name: str, patterns) -> Reading | None:
+def _read(name: str, patterns, part: str) -> Reading | None:
+    """The reading of the first of `patterns` that reads `part` ("game" or
+    "when") from `name`: an app only fills in what the ones before it left."""
     for pattern in _taught if patterns is None else patterns:
         reading = pattern.read(name)
-        if reading is not None:
+        if reading is not None and getattr(reading, part):
             return reading
     return None
 
 
-# reader_of: a name only the conventions above read (Moments' names, the
-# date stamp GPU Screen Recorder and Moments write).
+# tagger_of: the game in a name Vertex wrote itself.
 BUILT_IN = -1
 
+# The names Vertex gives the clips it records: the recorder's
+# "Replay_2026-03-28_05-28-25", or once the game is known
+# "Heroes-of-the-Storm__2026-03-28__05-28-25" (as Moments names them).
+_REPLAY_NAME = re.compile(r"^Replay_\d{4}-\d{2}-\d{2}_\d{2}-\d{2}-\d{2}"
+                          r"(?:_\w+|[ ]\(trimmed(?:[ ]\d+)?\))?$")
 
-def reader_of(name: str, patterns) -> int | None:
-    """Which of `patterns` reads `name` first (its index), BUILT_IN when only
-    a convention Vertex always knows does, or None when nothing does."""
-    for index, pattern in enumerate(patterns):
-        if pattern.read(name) is not None:
-            return index
+
+def own_name(name: str) -> bool:
+    """Whether `name` is written the way Vertex (or Moments) names clips:
+    read that way before any app's names."""
     stem = os.path.splitext(name)[0]
-    if MOMENTS_FILENAME.match(stem) or CLIP_TIMESTAMP.search(stem):
+    return bool(MOMENTS_FILENAME.match(stem) or _REPLAY_NAME.match(stem))
+
+
+def tagger_of(name: str, patterns) -> int | None:
+    """What tags `name` with a game: BUILT_IN when it is a name Vertex wrote
+    with the game in it, else the first of `patterns` that reads one (its
+    index), or None when nothing does."""
+    if MOMENTS_FILENAME.match(os.path.splitext(name)[0]):
         return BUILT_IN
+    if own_name(name):
+        return None
+    for index, pattern in enumerate(patterns):
+        reading = pattern.read(name)
+        if reading is not None and reading.game:
+            return index
     return None
 
 
@@ -133,19 +150,19 @@ def _tag(game: str) -> str:
 def game_from_filename(name: str, patterns=None) -> str:
     """The game a clip's file name says it holds, or "" if the name doesn't say.
 
-    "THE-FINALS__2024-06-16__19-45-23.mp4" → "THE FINALS". GPU Screen
-    Recorder's fixed "Replay_…" naming carries no game at all, so those clips
-    are left for the library (or Sonar's Game channel) to tag instead.
-    `patterns` are tried first (by default the ones taught).
+    Vertex's own names come first: "THE-FINALS__2024-06-16__19-45-23.mp4" →
+    "THE FINALS", and "Replay_…" carries no game at all, so those clips are
+    left for the library (the game playing as it was saved) to tag. Other
+    names are read with `patterns` (by default the ones taught).
     """
-    reading = _read(name, patterns)
-    if reading is not None and reading.game:
-        return _tag(reading.game)
     stem = os.path.splitext(name)[0]
     match = MOMENTS_FILENAME.match(stem)
-    if not match:
+    if match:
+        return _tag(match.group("game").replace("-", " "))
+    if own_name(name):
         return ""
-    return _tag(match.group("game").replace("-", " "))
+    reading = _read(name, patterns, "game")
+    return _tag(reading.game) if reading is not None else ""
 
 
 def recorded_at(name: str, patterns=None) -> float:
@@ -154,8 +171,8 @@ def recorded_at(name: str, patterns=None) -> float:
     Read as local time, the clock the recorder wrote it by. The parts go
     through `datetime`, so an impossible date can't come back as a timestamp.
     """
-    reading = _read(name, patterns)
-    if reading is not None and reading.when:
+    reading = None if own_name(name) else _read(name, patterns, "when")
+    if reading is not None:
         return reading.when
     match = CLIP_TIMESTAMP.search(os.path.splitext(name)[0])
     if not match:

@@ -565,6 +565,8 @@ class FlowLayout(QLayout):
     def _layout(self, rect, dry):
         x, y, line = rect.x(), rect.y(), 0
         for item in self._items:
+            if item.widget() is not None and item.widget().isHidden():
+                continue        # a hidden button leaves no gap
             hint = item.sizeHint()
             if x + hint.width() > rect.right() and line > 0:
                 x = rect.x()

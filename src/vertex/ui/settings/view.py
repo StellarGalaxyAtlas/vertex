@@ -42,7 +42,7 @@ from vertex.media import roles
 from vertex.recorder import backend, gsr, obs
 from vertex.ui import theme, workers
 from vertex.ui.dialogs.importing import CopyClipsDialog
-from vertex.ui.name_teacher import NameSources
+from vertex.ui.name_teacher import ORDER_NOTE, NameSources
 from vertex.ui.settings.backup import BackupPage, RestoreDialog
 from vertex.ui.settings.clip_choices import RECORDING_HINT, ClipChoices, ClipSize
 from vertex.ui.settings.game_names import GameNames
@@ -443,8 +443,8 @@ class SettingsView(QWidget):
         copy_section.add(button("Import clips…", on_click=self._copy_clips))
         setup = Section("Run setup again", "Starts with your current settings")
         setup.add(button("Run setup again…", on_click=self.setup_requested.emit))
-        names = Section("Clip file names", "Vertex reads the game and date from file names. "
-                                           "Add the app that recorded your clips.")
+        names = Section("Clip file names", "Games and dates are read from clip names. " +
+                                           ORDER_NOTE)
         self.sources = NameSources()
         self.sources.changed.connect(self._save_names)
         self.sources.added.connect(self._app_added)
@@ -455,12 +455,14 @@ class SettingsView(QWidget):
         self._clip_names: list[str] = []
         self._reread_token = 0
         self._asking: int | None = None    # the app just added, asked about next
-        renames = Section("Game names", "Games you renamed in the library: new clips are "
-                                        "tagged with the new name too")
+        renames = Section("Game names", "Change a game's tag on the clips you have and on new "
+                                        "ones. Renaming a game in the library adds it here too.")
         self.game_names = GameNames()
+        self.game_names.added.connect(self._add_game_name)
+        self.game_names.changed.connect(self._change_game_name)
         self.game_names.removed.connect(self._forget_game_name)
         renames.add(self.game_names)
-        self.pages["import"] = scroll_page((copy_section, setup), names, renames)
+        self.pages["import"] = scroll_page((copy_section, setup), (names, renames))
         self.stack.addWidget(self.pages["import"])
 
     def _build_backup(self) -> None:
@@ -529,6 +531,52 @@ class SettingsView(QWidget):
 
         workers.run(load, loaded, failed)
 
+    def _add_game_name(self, old: str, new: str) -> None:
+        """Tag `old` as `new` from now on, and retag the clips tagged `old`.
+        A new name that is a game in the library takes its spelling."""
+        library = self.context.library
+        games = library.known_games() if library is not None else []
+        new = next((game for game in games if naming.game_key(game) == naming.game_key(new)),
+                   new)
+        changed = self.context.rename_game(old, new)
+        self.game_names.set_names(self.context.config.game_names)
+        self._show_games()
+        if changed:
+            self.imported.emit()
+        self.banner.show_message(f"Retagged {fmt.plural(changed, 'clip')} as {new}, and new "
+                                 f"ones will be too." if changed else
+                                 f"New clips tagged {old} get {new}.", "ok")
+        self._reread()
+
+    def _change_game_name(self, was: str, old: str, new: str) -> None:
+        """Change the name that tagged `was` as something else: the clips it
+        tagged, and any other name leading there, follow the new tag."""
+        names = dict(self.context.config.game_names)
+        before = names.pop(was, "")
+        library = self.context.library
+        games = library.known_games() if library is not None else []
+        new = next((game for game in games if naming.game_key(game) == naming.game_key(new)),
+                   new)
+        changed = 0
+        if before and naming.game_key(before) != naming.game_key(new):
+            if library is not None:
+                changed = library.rename_game(before, new)
+            names = {name: (new if naming.game_key(to) == naming.game_key(before) else to)
+                     for name, to in names.items()}
+        self.context.set_game_names(names)
+        changed += self.context.rename_game(old, new)
+        self.game_names.set_names(self.context.config.game_names)
+        self._show_games()
+        if changed:
+            self.imported.emit()
+        self.banner.show_message(f"Saved. Retagged {fmt.plural(changed, 'clip')} as {new}."
+                                 if changed else "Saved.", "ok")
+        self._reread()
+
+    def _show_games(self) -> None:
+        library = self.context.library
+        self.game_names.set_games(library.known_games() if library is not None else [])
+
     def _forget_game_name(self, name: str) -> None:
         names = {old: new for old, new in self.context.config.game_names.items() if old != name}
         self.context.set_game_names(names)
@@ -550,6 +598,7 @@ class SettingsView(QWidget):
         self.sources.set_patterns(config.patterns())
         self._show_names()
         self.game_names.set_names(config.game_names)
+        self._show_games()
         self.clip_path.set_value(config.clip_path)
         self.export_path.set_value(config.export_path)
         self.data_path.set_value(config.data_path)
@@ -880,7 +929,10 @@ class SettingsView(QWidget):
 
         def found(clips: list[str]) -> None:
             self._clip_names = clips
-            self.sources.set_names(clips, folder)
+            library = self.context.library
+            tagged = [name for name, (game, _people) in library.tags().items() if game] \
+                if library is not None else []
+            self.sources.set_names(clips, folder, tagged)
             self._reread()
 
         workers.run(names, found, lambda _exc: None)
@@ -928,7 +980,7 @@ class SettingsView(QWidget):
             return
         changes = [change for group in groups if group.game and not group.game_was
                    for change in group.changes
-                   if naming.reader_of(change.filename, patterns) == index]
+                   if naming.tagger_of(change.filename, patterns) == index]
         if not changes:
             return
         counts: dict[str, int] = {}

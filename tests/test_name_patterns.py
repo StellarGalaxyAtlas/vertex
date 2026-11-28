@@ -134,12 +134,26 @@ def test_patterns_in_the_settings_survive_a_round_trip_and_bad_ones_go(tmp_path)
     assert config.Config.load(path).patterns() == loaded.patterns() == [PRESETS[0].pattern]
 
 
-def test_the_first_pattern_that_reads_a_name_is_its_reader():
+def test_the_first_pattern_that_reads_a_game_tags_the_clip():
     medal = next(p.pattern for p in PRESETS if p.app == "Medal")
-    assert naming.reader_of("MedalTVValorant20260809184502117.mp4", [medal]) == 0
-    assert naming.reader_of("THE-FINALS__2024-06-16__19-45-23.mp4", [medal]) == naming.BUILT_IN
-    assert naming.reader_of("Replay_2026-03-28_05-28-25.mp4", []) == naming.BUILT_IN
-    assert naming.reader_of("clip_final_edit.mp4", [medal]) is None
+    obs = next(p.pattern for p in PRESETS if p.app == "OBS Studio")
+    assert naming.tagger_of("MedalTVValorant20260809184502117.mp4", [medal]) == 0
+    assert naming.tagger_of("THE-FINALS__2024-06-16__19-45-23.mp4", [medal]) == naming.BUILT_IN
+    assert naming.tagger_of("Replay_2026-03-28_05-28-25.mp4", []) is None    # no game in it
+    assert naming.tagger_of("clip_final_edit.mp4", [medal]) is None
+    # An app that reads a name without a game leaves the game to the next one.
+    mine = NamePattern("Your clips", "{game} {date:YYYY-MM-DD} {time:HH-mm-ss}")
+    name = "Valorant 2024-06-16 19-45-23.mkv"
+    assert obs.read(name) is not None and not obs.read(name).game
+    assert naming.tagger_of(name, [obs, mine]) == 1
+    assert naming.game_from_filename(name, [obs, mine]) == "Valorant"
+    assert naming.recorded_at(name, [obs, mine]) == obs.read(name).when
+    # Vertex's own names come before any app's, even one that reads them.
+    loose = NamePattern("Your clips", "{game}__{skip}")
+    assert naming.tagger_of("THE-FINALS__2024-06-16__19-45-23.mp4", [loose]) == naming.BUILT_IN
+    assert naming.game_from_filename("THE-FINALS__2024-06-16__19-45-23.mp4", [loose]) == \
+        "THE FINALS"
+    assert naming.game_from_filename("Replay_2026-03-28_05-28-25.mp4", [loose]) == ""
 
 
 def test_a_game_ending_in_a_number_keeps_it_when_a_date_follows_straight_on():

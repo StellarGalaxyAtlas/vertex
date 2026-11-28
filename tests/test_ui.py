@@ -1316,6 +1316,13 @@ def test_first_run_uses_existing_clips_where_they_are(qapp, tmp_path, fake_audio
     view._go(1)
     assert view.current() == "tags"
     assert wait_until(qapp, lambda: view.tag_plan is not None)
+    # Moments' names give the rest a game: only the one left is asked about.
+    assert not view.ask.isHidden()
+    assert view.ask_title.text() == "1 clip is left. Which app recorded it?"
+    assert view.next_button.text() == "Skip"
+    view._go(1)
+    assert wait_until(qapp, lambda: view.tag_plan is not None)
+    assert view.ask.isHidden() and view.heading.text() == "Check the tags"
     view.game_fields["THE FINALS"].setText("The Finals")
     view.stray_game.setText("Deep Rock Galactic")
     view._go(1)                                        # Open Vertex
@@ -1344,6 +1351,8 @@ def test_first_run_copies_existing_clips(qapp, tmp_path, fake_audio):
     view._go(1)                                        # copies, then moves on
     assert wait_until(qapp, lambda: view.current() == "tags" and view.tag_plan is not None)
     assert view.tags_note.text() == "Copied 4 clips."
+    view._go(1)                                        # Skip
+    assert wait_until(qapp, lambda: view.tag_plan is not None)
     view._go(1)
     saved = Config.load()
     assert saved.clip_path == str(tmp_path / "clips")
@@ -1371,9 +1380,25 @@ def test_first_run_tags_clips_already_in_the_clips_folder(qapp, tmp_path, fake_a
     view._go(1)
     assert wait_until(qapp, lambda: view.current() == "tags" and view.tag_plan is not None)
     assert view.tag_plan.folder == str(clips)
-    view.sources.teacher.choose("Medal")
+    assert view.ask_title.text() == "Which app recorded most of your clips?"
+    view.teacher.choose("Medal")
+    assert view.next_button.text() == "Continue"
+    view._go(1)
+    # Medal leaves one: asked about next, on its own.
+    assert view.ask_title.text() == "1 clip is left. Which app recorded it?"
+    assert view.teacher.names == ["clip_final_edit.mp4"]
+    offered = [app for app, choice in view.teacher.app_buttons.items() if not choice.isHidden()]
+    # Medal is in the list; Moments' and GPU Screen Recorder's names are Vertex's own.
+    assert not {"Medal", "SteelSeries Moments", "GPU Screen Recorder"} & set(offered)
+    view._go(-1)                                       # back: Medal picked again
+    assert wait_until(qapp, lambda: view.tag_plan is not None)
+    assert view.ask_title.text() == "Which app recorded most of your clips?"
+    assert view.teacher.pattern().app == "Medal"
+    view._go(1)
+    view._go(1)                                        # Skip
     assert wait_until(qapp, lambda: view.tag_plan is not None and
                       set(view.tag_plan.games) == {"First Light", "Apex"})
+    assert [row.count.text() for row in view.chain._rows] == ["tags 2 clips"]
     view._go(1)
     assert win.first_run is None
     assert Config.load().name_patterns[0]["app"] == "Medal"
@@ -2262,10 +2287,10 @@ def test_first_run_learns_medal_names_and_reads_them(qapp, tmp_path, fake_audio)
     assert wait_until(qapp, lambda: view.copy_plan is not None)
     view._go(1)
     assert wait_until(qapp, lambda: view.current() == "tags" and view.tag_plan is not None)
-    assert not view.names.isHidden() and len(view.tag_plan.strays) == 2
-    assert not view.sources.adding.isHidden()          # nothing listed yet: teaching opens
-    view.sources.teacher.choose("Medal")
-    assert view.sources.teacher.preview_title.text() == "What Vertex reads: 2 of 2 clips"
+    assert not view.ask.isHidden() and len(view.tag_plan.strays) == 2
+    view.teacher.choose("Medal")
+    assert view.teacher.preview_title.text() == "Tags 2 of 2 clips"
+    view._go(1)                                        # none left: on to the check
     assert wait_until(qapp, lambda: view.tag_plan is not None and
                       set(view.tag_plan.games) == {"First Light", "007 First Light"})
     view._go(1)
@@ -2278,7 +2303,7 @@ def test_first_run_learns_medal_names_and_reads_them(qapp, tmp_path, fake_audio)
     _close(win)
 
 
-def test_name_sources_list_apps_and_teach_from_what_none_reads(qapp):
+def test_name_sources_number_the_apps_and_teach_from_the_clips_left(qapp):
     from vertex.core.name_patterns import PRESETS
     from vertex.ui.name_teacher import NameSources
 
@@ -2287,34 +2312,36 @@ def test_name_sources_list_apps_and_teach_from_what_none_reads(qapp):
 
     names = ["MedalTVValorant20260809184502117.mp4", "MedalTVApex20260810101500001.mp4",
              "Minecraft 2024-05-18 20-32-45.mp4", "clip_final_edit.mp4",
-             "Replay_2026-03-28_05-28-25.mp4"]
+             "Replay_2026-03-28_05-28-25.mp4", "THE-FINALS__2024-06-16__19-45-23.mp4"]
     sources = NameSources()
     changed = []
     sources.changed.connect(lambda: changed.append(True))
     sources.set_patterns([preset("Medal")])
-    sources.set_names(names)
-    assert sources.adding.isHidden()                  # something listed: not opened by itself
-    assert sources._rows[0].count.text() == "reads 2 clips"
-    assert sources.status.text() == "2 of 5 clips aren't read yet"
-    # Adding the next app teaches from what's left.
+    # The GPU Screen Recorder clip has a game from the library already.
+    sources.set_names(names, tagged=["Replay_2026-03-28_05-28-25.mp4"])
+    assert sources.adding.isHidden()
+    assert sources.chain._rows[0].count.text() == "tags 2 clips"
+    # Vertex comes first: its own names, and the clips it tagged recording them.
+    assert sources.chain.vertex.count.text() == "tags 2 clips"
+    assert sources.chain.vertex.remove.isHidden()
+    assert sources.status.text() == "2 of 6 clips have no game"
+    assert sources.add_button.text() == "Add an app for the 2 clips left"
+    # Adding the next app teaches from what's left, and asks about those.
     sources.add_button.click()
     assert sources.teacher.names == ["Minecraft 2024-05-18 20-32-45.mp4", "clip_final_edit.mp4"]
+    assert sources.adding_title.text() == "2 clips are left. Which app recorded these?"
     assert not sources.add_to_list.isEnabled()
     sources.teacher.choose("Xbox Game Bar")
     assert sources.draft().app == "Xbox Game Bar"
     sources.add_to_list.click()
     assert [p.app for p in sources.patterns()] == ["Medal", "Xbox Game Bar"]
     assert sources.adding.isHidden() and changed == [True]
-    assert sources.status.text() == "1 of 5 clips aren't read yet"
-    assert sources.unread() == ["clip_final_edit.mp4"]
-    # Dragged to the top, it is tried first; removed, its clips are unread again.
-    second = sources._rows[1]
-    sources._drag(second, sources._rows[0].mapToGlobal(sources._rows[0].rect().topLeft()).y())
-    sources._dropped()
-    assert [p.app for p in sources.patterns()] == ["Xbox Game Bar", "Medal"]
-    sources._remove(sources._rows[0])
-    assert [p.app for p in sources.patterns()] == ["Medal"] and len(changed) == 3
-    assert sources.status.text() == "2 of 5 clips aren't read yet"
+    assert [row.count.text() for row in sources.chain._rows] == ["tags 2 clips", "tags 1 clip"]
+    assert sources.left() == ["clip_final_edit.mp4"]
+    # Removed, its clips are left again.
+    sources.chain._rows[1].remove.click()
+    assert [p.app for p in sources.patterns()] == ["Medal"] and len(changed) == 2
+    assert sources.status.text() == "2 of 6 clips have no game"
     sources.deleteLater()
 
 
@@ -2336,7 +2363,7 @@ def test_the_name_teacher_learns_from_marked_parts(qapp):
     mark("16-06-2024", "date")
     assert teacher.format.isHidden()                # only day-month-year fits 16-06
     assert teacher.pattern().template == "Clip_{game}_{date:DD-MM-YYYY}"
-    assert teacher.preview_title.text() == "What Vertex reads: 2 of 2 clips"
+    assert teacher.preview_title.text() == "Tags 2 of 2 clips"
     mark("Clip", "date")
     assert "can't read" in teacher.note.text()
     teacher._clear_marks()
@@ -2361,7 +2388,7 @@ def test_ignoring_the_app_name_before_the_game_leaves_it_out(qapp):
     teacher.split_words.setChecked(True)
     pattern = teacher.pattern()
     assert [pattern.read(name).game for name in names] == ["Assassins Creed II", "Halo"]
-    assert teacher.preview_title.text() == "What Vertex reads: 2 of 2 clips"
+    assert teacher.preview_title.text() == "Tags 2 of 2 clips"
     teacher.deleteLater()
 
 
@@ -2426,9 +2453,57 @@ def test_renaming_a_game_retags_its_clips_and_new_ones(qapp, window):
     settings = window.settings_view
     window.navigate("settings")
     settings.show_page("import")
-    assert len(settings.game_names._rows) == 1 and settings.game_names.empty.isHidden()
+    assert len(settings.game_names._rows) == 1
     settings._forget_game_name("Heroes of the Storm(Retail)")
-    assert context.config.game_names == {} and not settings.game_names.empty.isHidden()
+    assert context.config.game_names == {} and not settings.game_names._rows
+
+
+def test_settings_tags_a_game_another_way_on_old_and_new_clips(qapp, window, library_dir,
+                                                               sample_clip):
+    for name in ("old.mp4", "mine.mp4"):
+        shutil.copy2(sample_clip, library_dir / name)
+    window.state.reload()
+    state, context = window.state, window.context
+    state.set_tags(state.find("old.mp4"), "Heroes of the Storm (Retail)", [])
+    state.set_tags(state.find("mine.mp4"), "Heroes of the Storm", [])
+    window.navigate("settings")
+    settings = window.settings_view
+    settings.show_page("import")
+    names = settings.game_names
+    names.old.setText("Heroes of the Storm (Retail)")
+    assert not names.add_button.isEnabled()
+    names.new.setText("heroes of the storm")
+    names.add_button.click()
+    # The game in use keeps its spelling; the clip of the other is retagged.
+    assert context.config.game_names == {"Heroes of the Storm (Retail)": "Heroes of the Storm"}
+    assert context.library.tags()["old.mp4"][0] == "Heroes of the Storm"
+    assert len(names._rows) == 1 and not names.old.text()
+    assert settings.banner.text().startswith("Retagged 1 clip as Heroes of the Storm")
+    # A clip saved while the game plays on Sonar's Game channel.
+    assert context.library.tag_recorded("new.mp4", "Heroes of the Storm (Retail)") == \
+        "Heroes of the Storm"
+    # One for a game no clip has yet: remembered for new clips.
+    names.old.setText("Valorant (Riot)")
+    names.new.setText("Valorant")
+    names.add_button.click()
+    assert context.config.game_names["Valorant (Riot)"] == "Valorant"
+    assert settings.banner.text() == "New clips tagged Valorant (Riot) get Valorant."
+    # Changed: the clips it tagged follow the new tag, and so do new ones.
+    names._edit("Heroes of the Storm (Retail)", "Heroes of the Storm")
+    assert names.add_button.text() == "Save" and not names.cancel.isHidden()
+    names.new.setText("HotS")
+    names.add_button.click()
+    assert context.config.game_names == {"Heroes of the Storm (Retail)": "HotS",
+                                         "Valorant (Riot)": "Valorant"}
+    tags = context.library.tags()
+    assert tags["old.mp4"][0] == tags["mine.mp4"][0] == "HotS"
+    assert names.add_button.text() == "Add" and names.cancel.isHidden()
+    # The name read changed instead.
+    names._edit("Valorant (Riot)", "Valorant")
+    names.old.setText("VALORANT (Riot Games)")
+    names.add_button.click()
+    assert context.config.game_names == {"Heroes of the Storm (Retail)": "HotS",
+                                         "VALORANT (Riot Games)": "Valorant"}
 
 
 def test_a_saved_clip_gets_each_tracks_recording_volume(qapp, window, library_dir,
@@ -2637,7 +2712,7 @@ def test_settings_asks_to_tag_clips_after_an_app_is_added(qapp, window, library_
     window.navigate("settings")
     settings.show_page("import")
     sources = settings.sources
-    assert wait_until(qapp, lambda: len(sources.unread()) >= 4)
+    assert wait_until(qapp, lambda: len(sources.left()) >= 3)
     if sources.adding.isHidden():
         sources.add_button.click()
     sources.teacher.choose("Medal")
@@ -3035,7 +3110,9 @@ def test_settings_backs_up_and_restores_what_is_picked(qapp, window, library_dir
     assert wait_until(qapp, lambda: backup.automatic(context.config))
     window.navigate("settings")
     settings.show_page("backup")
-    assert wait_until(qapp, lambda: settings.backups.rows.count() == 1)
+    # The backup's row, not the "None yet" shown until the list is read.
+    assert wait_until(qapp, lambda: settings.backups.rows.count() == 1 and
+                      settings.backups.rows.itemAt(0).widget().objectName() == "BackupRow")
     # It says clips aren't in a backup, and where they are to copy them.
     assert context.config.resolved_clip_dir() in settings.backups.clips_folder
     assert "Clips are NOT included in the backup" in [w.text() for w in settings.pages["backup"]
